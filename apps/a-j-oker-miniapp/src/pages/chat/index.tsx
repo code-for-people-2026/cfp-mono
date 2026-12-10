@@ -137,7 +137,11 @@ export default function Chat() {
   const [history, setHistory] = useState<Turn[]>([]);
   const [images, setImages] = useState<Record<number, string | null>>({});
   const [text, setText] = useState("");
-  const [inputMode, setInputMode] = useState<"voice" | "keyboard">("voice");
+  const [inputMode, setInputMode] = useState<"voice" | "keyboard">(() =>
+    h5 && typeof window !== "undefined" && window.innerWidth >= 900
+      ? "keyboard"
+      : "voice",
+  );
   const [composerKeyboardActive, setComposerKeyboardActive] = useState(false);
   const [composerKeyboardHeight, setComposerKeyboardHeight] = useState(0);
   const [composerFloating, setComposerFloating] = useState(false);

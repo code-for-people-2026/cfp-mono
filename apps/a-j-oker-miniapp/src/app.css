@@ -549,7 +549,7 @@ input {
   color: #7e9283;
   font-size: 11px;
 }
-.h5-shell .sheet-overlay { width: 420px; max-width: 100%; margin: 0 auto; }
+.h5-shell .sheet-overlay { width: 100%; max-width: 100%; margin: 0; }
 .sheet {
   position: relative;
   background: #fbfcfa;
@@ -1158,5 +1158,22 @@ input {
     width: 680px;
     max-width: calc(100% - 48px);
     margin: 0 auto;
+  }
+  .h5-shell .sheet {
+    width: 520px;
+    max-width: calc(100% - 48px);
+    margin: 0 auto;
+  }
+  .h5-shell .drawer {
+    width: 320px;
+    max-width: 320px;
+  }
+  .h5-shell .age-panel {
+    max-width: 400px;
+    padding: 32px 28px 24px;
+  }
+  .h5-shell .composer-footnote {
+    display: block;
+    text-align: center;
   }
 }
