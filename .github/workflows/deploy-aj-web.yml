@@ -1,6 +1,9 @@
 name: Deploy A-J-Oker Web (ACR -> ECS)
 
 on:
+  push:
+    tags:
+      - 'aj-web-*'
   workflow_dispatch:
     inputs:
       ref:
