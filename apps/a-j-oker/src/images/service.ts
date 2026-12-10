@@ -9,6 +9,8 @@ import { configuredImageReviewer, imageReviewConfigured, ImageReviewUnavailableE
 import { configuredImageProvider, ImageTaskFailed, ImageSubmissionRejected, imageRequestSchema, WAN_MODEL, type ImageProvider, type ImageRequest } from "./wan";
 import { generatedJpeg } from "./render";
 import { reserveImageTask } from "./quota";
+import { CREDIT_PRICING } from "../billing/config";
+import { reserveUsageCredits } from "../billing/service";
 import type { GenerationProgress } from "../domain/contracts";
 
 type ImageStateRow = { imageGeneration?: unknown; status?: string; visibility?: string };
@@ -86,6 +88,12 @@ export class ImageGenerationService {
       await this.moderate({ stage: "output", mode: row.mode, texts: [input.prompt, input.title, input.alt], context: String((row.input as { text?: string }).text || ""), requestId: `image:${turnId}`, turnId, sessionId: Number(row.sessionId), apiKey });
       signal.throwIfAborted();
       await reserveImageTask(this.repo.payload, this.repo.owner.id);
+      await reserveUsageCredits(this.repo.payload, this.repo.owner.id, {
+        kind: "usage_image",
+        credits: CREDIT_PRICING.image,
+        reference: `image:${turnId}`,
+        note: `轮次 #${turnId} 图片生成`,
+      });
       signal.throwIfAborted();
       state = { input, model: WAN_MODEL, status: "submitting", startedAt: new Date().toISOString() };
       await this.repo.update("a-j-oker", turnId, { imageGeneration: state });

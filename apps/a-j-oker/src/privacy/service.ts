@@ -248,7 +248,18 @@ export class PrivacyService {
     const operations = await eraseOperationsEvidence(this.repo.payload, this.repo.owner.id);
     await deleteProfileImages(this.repo.payload, this.repo.owner.id);
     await this.media.deleteAll();
-    for (const collection of [...contentCollections, "age-profiles", "wechat-identities"] as const) {
+    for (const collection of [
+      ...contentCollections,
+      "age-profiles",
+      "wechat-identities",
+      "accounts",
+      "auth-identities",
+      "auth-challenges",
+      "credit-accounts",
+      "credit-ledger",
+      "recharge-orders",
+    ] as const) {
+      if (this.repo.payload.collections && !(collection in this.repo.payload.collections)) continue;
       const result = await this.repo.payload.delete({ collection, overrideAccess: true, where: { owner: { equals: this.repo.owner.id } } });
       if (result.errors.length) throw new AppError(503, "部分数据尚未删除，请稍后重试");
     }

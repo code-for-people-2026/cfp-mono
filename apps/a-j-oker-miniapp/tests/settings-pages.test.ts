@@ -10,6 +10,7 @@ const platform = vi.hoisted(() => ({
   eventCenter: { on: vi.fn(), off: vi.fn(), trigger: vi.fn() },
 }));
 const api = vi.hoisted(() => ({
+  getSettings: vi.fn(),
   getSafety: vi.fn(), submitSafety: vi.fn(),
   getLegal: vi.fn(), getPrivacy: vi.fn(), establishIdentity: vi.fn(),
   updateConsent: vi.fn(),
@@ -28,6 +29,7 @@ const view = () => JSON.stringify(renderer.toJSON());
 async function mount(component: typeof PrivacyHome) { await act(async () => { renderer = create(createElement(component)); }); }
 beforeEach(() => {
   vi.clearAllMocks(); platform.params = {};
+  api.getSettings.mockResolvedValue({ platformConfigured: true, model: "deepseek-chat", origin: "http://127.0.0.1:3310", advertisement: { mode: "disabled", adUnitId: "", demoSeconds: 5 } });
   api.getLegal.mockResolvedValue(policy);
   api.getSafety.mockResolvedValue({ configuration: { configured: false }, cases: [] });
   api.submitSafety.mockResolvedValue({ receipt: "synthetic-receipt" });

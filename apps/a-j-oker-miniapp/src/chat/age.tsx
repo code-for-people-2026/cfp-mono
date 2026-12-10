@@ -1,8 +1,8 @@
-import type { UserProfile } from "@cfp/a-j-oker-contracts";
+import type { UserProfile, WechatQrCreateResult } from "@cfp/a-j-oker-contracts";
 import { AccountAvatar, AccountProfile } from "./profile";
 import { randomNickname } from "./nickname";
 import { useEffect, useRef, useState } from "react";
-import { Button as TaroButton, type ButtonProps, Checkbox, CheckboxGroup, Input, Label, Picker, ScrollView, Text, View } from "@tarojs/components";
+import { Button as TaroButton, type ButtonProps, Checkbox, CheckboxGroup, Image, Input, Label, Picker, ScrollView, Text, View } from "@tarojs/components";
 import { ageStateText, type AgeDeclaration, type AgeStatus } from "@cfp/a-j-oker-contracts";
 import { ageGateStep, declarationForBirthday, todayInChina } from "./age-onboarding";
 import * as api from "./api";
@@ -33,8 +33,18 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
   const [detail, setDetail] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [webMethod, setWebMethod] = useState<"wechat" | "sms">("wechat");
+  const [phone, setPhone] = useState("");
+  const [smsCode, setSmsCode] = useState("");
+  const [smsCooldown, setSmsCooldown] = useState(0);
+  const [smsDemoHint, setSmsDemoHint] = useState("");
+  const [qr, setQr] = useState<WechatQrCreateResult | null>(null);
+  const [qrStatus, setQrStatus] = useState<"idle" | "loading" | "pending" | "confirmed" | "expired">("idle");
   const inFlight = useRef(false);
   const native = process.env.TARO_ENV === "weapp";
+  const inWechat = !native && api.isWechatBrowser();
+  const wechatOaAvailable = Boolean(status?.configuration.wechatOa || status?.configuration.wechatOaDemo);
+  const smsAvailable = Boolean(status?.configuration.sms || status?.configuration.smsDemo);
   const baseStep = ageGateStep(status, declaration);
   const reviewVerificationEligible = status?.review?.state === "approved" && !!status.actions?.startReverification && !status.allowed;
   const step = (correcting || (reviewVerification && reviewVerificationEligible)) && baseStep !== "pending" ? "verify" : baseStep;
@@ -48,6 +58,104 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
     if (!reviewVerification || reviewVerificationEligible) return;
     setReviewVerification(false); setName(""); setIdCard(""); setConsent(false); setMessage("");
   }, [reviewVerification, reviewVerificationEligible]);
+
+  useEffect(() => {
+    if (smsCooldown <= 0) return;
+    const timer = setInterval(() => setSmsCooldown((v) => Math.max(0, v - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [smsCooldown]);
+
+  useEffect(() => {
+    if (native || step !== "login") return;
+    if (!wechatOaAvailable && smsAvailable && webMethod === "wechat") {
+      setWebMethod("sms");
+    }
+  }, [native, step, wechatOaAvailable, smsAvailable, webMethod]);
+
+  async function loadQr() {
+    setQrStatus("loading");
+    setMessage("");
+    try {
+      const created = await api.createWechatQr("login");
+      setQr(created);
+      setQrStatus("pending");
+    } catch (error) {
+      setQr(null);
+      setQrStatus("expired");
+      setMessage(error instanceof Error ? error.message : "二维码加载失败，请重试");
+    }
+  }
+
+  useEffect(() => {
+    if (native || inWechat || step !== "login" || webMethod !== "wechat" || !wechatOaAvailable) return;
+    if (!qr && qrStatus === "idle") {
+      void loadQr();
+    }
+  }, [native, inWechat, step, webMethod, wechatOaAvailable, qr, qrStatus]);
+
+  useEffect(() => {
+    if (native || inWechat || step !== "login" || webMethod !== "wechat" || !qr || qrStatus !== "pending") return;
+    let active = true;
+    const timer = setInterval(() => {
+      void api.getWechatQrStatus(qr.ticket).then(async (res) => {
+        if (!active) return;
+        if (res.status === "expired" || res.status === "consumed") {
+          setQrStatus("expired");
+          return;
+        }
+        if (res.status === "confirmed") {
+          setQrStatus("confirmed");
+          try {
+            await api.exchangeWechatQr({
+              ticket: qr.ticket,
+              noticeVersion: status?.notice.version,
+              nickname: nickname.trim() || undefined,
+            });
+            if (!active) return;
+            setQr(null);
+            setQrStatus("idle");
+            await onLogin();
+          } catch (error) {
+            if (!active) return;
+            setQrStatus("expired");
+            setMessage(error instanceof Error ? error.message : "扫码登录未完成，请刷新二维码重试");
+          }
+        }
+      }).catch(() => undefined);
+    }, qr.pollIntervalMs || 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [native, inWechat, step, webMethod, qr, qrStatus, status?.notice.version, nickname]);
+
+  async function sendSms() {
+    if (!/^1[3-9]\d{9}$/.test(phone.trim())) {
+      setMessage("请输入有效的 11 位中国大陆手机号");
+      return;
+    }
+    const res = await api.sendSmsCode(phone.trim(), "login");
+    setSmsCooldown(res.cooldownSeconds);
+    setSmsDemoHint(res.demoCode ? `本地测试验证码：${res.demoCode}` : "");
+    setMessage(res.demoCode ? `已生成本地测试验证码：${res.demoCode}` : "验证码已发送，请注意查收短信");
+  }
+
+  async function submitSmsLogin() {
+    if (!status) return;
+    await api.loginWithSms({
+      phone: phone.trim(),
+      code: smsCode.trim(),
+      consent: true,
+      noticeVersion: status.notice.version,
+      nickname: nickname.trim() || undefined,
+    });
+    setPhone("");
+    setSmsCode("");
+    setSmsDemoHint("");
+    setNickname(randomNickname());
+    setDetail(null);
+    await onLogin();
+  }
 
   async function act(action: () => Promise<void>) {
     if (inFlight.current) return;
@@ -125,24 +233,80 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
         </>}
         {step === "login" && <>
           <Text className="age-title">先登录一下吧</Text>
-          <Text className="age-copy">{status?.configuration.previewOnly ? "用微信登录，体验新的开始方式。" : "用微信登录，留住和阿J的对话。"}</Text>
+          <Text className="age-copy">{native ? (status?.configuration.previewOnly ? "用微信登录，体验新的开始方式。" : "用微信登录，留住和阿J的对话。") : "用微信或手机号登录，留住和阿J的对话。"}</Text>
           <View className="age-profile-fields">
             <View className="age-avatar-option">
             <Button className="age-avatar-picker" openType={native ? "chooseAvatar" : undefined} disabled={busy || !native} onChooseAvatar={(event) => setAvatarPath(event.detail.avatarUrl)} ariaLabel="选择头像，可使用微信头像">
-              <AccountAvatar source={avatarPath} /><Text className="age-avatar-caption">选头像</Text>
+              <AccountAvatar source={avatarPath} /><Text className="age-avatar-caption">{native ? "选头像" : "随机头像"}</Text>
             </Button>
             {avatarPath && <Button className="age-avatar-reset" ariaLabel="改用随机头像" disabled={busy} onClick={() => setAvatarPath("")}>×</Button>}
             </View>
             <View className="age-nickname-field">
-              <Input className="age-nickname" type={native ? "nickname" : "text"} value={nickname} focus={nicknameFocused} maxlength={24} placeholder="怎么称呼你？" disabled={busy || !native} ariaLabel="昵称，可使用微信昵称" onInput={(event) => setNickname(event.detail.value)} onFocus={() => setNicknameFocused(true)} onBlur={(event) => { setNicknameFocused(false); setNickname(event.detail.value); }} onNickNameReview={(event) => { if (!event.detail.pass) { setNickname(""); setMessage("这个昵称暂时不能使用，请换一个。"); } }} />
+              <Input className="age-nickname" type={native ? "nickname" : "text"} value={nickname} focus={nicknameFocused} maxlength={24} placeholder="怎么称呼你？" disabled={busy} ariaLabel="昵称，可使用微信昵称或自定义昵称" onInput={(event) => setNickname(event.detail.value)} onFocus={() => setNicknameFocused(true)} onBlur={(event) => { setNicknameFocused(false); setNickname(event.detail.value); }} onNickNameReview={(event) => { if (!event.detail.pass) { setNickname(""); setMessage("这个昵称暂时不能使用，请换一个。"); } }} />
               <View className="age-profile-actions">
-                <Button className="age-profile-link age-wechat-nickname" disabled={busy || !native} onClick={() => setNicknameFocused(true)}>使用微信昵称</Button>
+                {native && <Button className="age-profile-link age-wechat-nickname" disabled={busy} onClick={() => setNicknameFocused(true)}>使用微信昵称</Button>}
                 <Button className="age-profile-link age-regenerate-nickname" disabled={busy} onClick={() => { setNicknameFocused(false); setNickname(randomNickname); }}>重新生成</Button>
               </View>
             </View>
           </View>
-          <Button className="age-primary" disabled={busy || !native || !status?.configuration.wechat} onClick={() => void act(login)}>{busy ? "正在登录…" : "同意并微信登录"}</Button>
-          {(!native || !status?.configuration.wechat) && <Text className="age-hint">{!native ? "请在微信小程序中登录" : "登录暂不可用，请稍后再试"}</Text>}
+          {native ? <>
+            <Button className="age-primary" disabled={busy || !status?.configuration.wechat} onClick={() => void act(login)}>{busy ? "正在登录…" : "同意并微信登录"}</Button>
+            {!status?.configuration.wechat && <Text className="age-hint">登录暂不可用，请稍后再试</Text>}
+          </> : <>
+            <View className="web-auth-tabs">
+              <Button className={`web-auth-tab${webMethod === "wechat" ? " is-active" : ""}`} disabled={busy} onClick={() => { setWebMethod("wechat"); setMessage(""); }}>微信登录</Button>
+              <Button className={`web-auth-tab${webMethod === "sms" ? " is-active" : ""}`} disabled={busy} onClick={() => { setWebMethod("sms"); setMessage(""); }}>手机号登录</Button>
+            </View>
+            {webMethod === "wechat" ? (
+              !wechatOaAvailable ? (
+                <Text className="age-hint">微信公众号服务号尚未配置，请先使用「手机号登录」。</Text>
+              ) : inWechat ? (
+                <View className="web-auth-box">
+                  <Button className="age-primary" disabled={busy} onClick={() => api.startWechatOaLogin("login")}>同意并微信一键登录</Button>
+                  <Text className="age-hint">将通过微信公众号授权识别当前微信账号，不获取手机号。</Text>
+                </View>
+              ) : (
+                <View className="web-auth-box">
+                  {qr && !qr.demoMode && qrStatus === "pending" && (
+                    <Image className="web-qr-image" src={qr.qrUrl} mode="aspectFit" ariaLabel="微信扫码关注并登录二维码" />
+                  )}
+                  {qr?.demoMode && qrStatus === "pending" && (
+                    <View className="web-qr-demo">
+                      <Text className="web-qr-demo-title">本地开发模拟二维码</Text>
+                      <Text className="age-hint">正式接入已认证服务号后，此处将显示真实微信带参二维码（扫码关注即登录）。</Text>
+                      <Button className="age-primary" disabled={busy} onClick={() => void act(async () => { await api.confirmDemoWechatQr(qr.ticket); })}>模拟微信扫码确认</Button>
+                    </View>
+                  )}
+                  {qrStatus === "loading" && <Text className="age-hint">正在生成微信登录二维码…</Text>}
+                  {qrStatus === "confirmed" && <Text className="age-hint">已扫码确认，正在登录…</Text>}
+                  {qrStatus === "expired" && (
+                    <Button className="age-primary" disabled={busy} onClick={() => void loadQr()}>二维码已过期，点击刷新</Button>
+                  )}
+                  {qrStatus === "pending" && !qr?.demoMode && (
+                    <Text className="age-hint">请使用微信扫一扫，关注公众号即可自动登录</Text>
+                  )}
+                </View>
+              )
+            ) : (
+              !smsAvailable ? (
+                <Text className="age-hint">短信验证码服务尚未配置，请联系运营方或改用微信登录。</Text>
+              ) : (
+                <View className="web-auth-box">
+                  <Input className="age-input" type="number" maxlength={11} value={phone} placeholder="请输入 11 位中国大陆手机号" disabled={busy} onInput={(event) => setPhone(event.detail.value)} />
+                  <View className="web-sms-row">
+                    <Input className="age-input web-sms-code" type="number" maxlength={6} value={smsCode} placeholder="6 位短信验证码" disabled={busy} onInput={(event) => setSmsCode(event.detail.value)} />
+                    <Button className="web-sms-send" disabled={busy || smsCooldown > 0 || !/^1[3-9]\d{9}$/.test(phone.trim())} onClick={() => void act(sendSms)}>
+                      {smsCooldown > 0 ? `${smsCooldown}s` : "获取验证码"}
+                    </Button>
+                  </View>
+                  {smsDemoHint && <Text className="age-hint">{smsDemoHint}</Text>}
+                  <Button className="age-primary" disabled={busy || !/^1[3-9]\d{9}$/.test(phone.trim()) || !/^\d{6}$/.test(smsCode.trim())} onClick={() => void act(submitSmsLogin)}>
+                    {busy ? "正在登录…" : "同意并手机号登录"}
+                  </Button>
+                </View>
+              )
+            )}
+          </>}
           {explanation("login", "登录与使用说明")}
         </>}
         {step === "birthday" && <>

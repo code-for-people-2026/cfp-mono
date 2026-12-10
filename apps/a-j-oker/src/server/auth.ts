@@ -66,7 +66,7 @@ export async function authenticate(
     ? bearerOnly
       ? ["bearer"]
       : ["bearer", "miniapp"]
-    : ["cookie"];
+    : ["cookie", "web"];
   const result = await payload.find({
     collection: "credentials",
     overrideAccess: true,
@@ -81,7 +81,7 @@ export async function authenticate(
   });
   if (!result.docs[0]) throw new AppError(401, "连接凭证无效或已过期");
   const kind = result.docs[0].kind;
-  if (kind !== "cookie" && kind !== "bearer" && kind !== "miniapp")
+  if (kind !== "cookie" && kind !== "bearer" && kind !== "miniapp" && kind !== "web")
     throw new AppError(401, "凭证类型无效");
   // 小程序也用 Authorization: Bearer 传输，必须按已验证的凭证种类区分。
   if (kind === "bearer") rejectExternalConnection();

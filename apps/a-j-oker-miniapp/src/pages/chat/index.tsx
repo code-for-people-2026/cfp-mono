@@ -964,6 +964,18 @@ export default function Chat() {
     });
   }
 
+  async function openBilling() {
+    if (busy || uploading || memoryBusy || sendLock.current || settingsNavigation.current) return;
+    settingsNavigation.current = true;
+    setNavigationOpen(false);
+    try {
+      await Taro.navigateTo({ url: "/pages/billing/index" });
+    } catch (value) {
+      problem(value);
+    } finally {
+      settingsNavigation.current = false;
+    }
+  }
   async function openSettings() {
     if (busy || uploading || memoryBusy || sendLock.current || settingsNavigation.current) return;
     settingsNavigation.current = true;
@@ -995,6 +1007,7 @@ export default function Chat() {
           settingsDisabled={busy || uploading || memoryBusy}
           memoryFull={memory?.level === "empty"}
           memory={memory}
+          publicPool={settings?.publicPool}
           onOpen={() => setNavigationOpen(true)}
           onClose={() => setNavigationOpen(false)}
           onNew={startConversation}
@@ -1003,6 +1016,7 @@ export default function Chat() {
             setNavigationOpen(false);
             setMemoryOpen(true);
           }}
+          onBilling={openBilling}
           onSettings={openSettings}
         />
         <View className="conversation">

@@ -34,12 +34,12 @@ export const memorySchema = z.object({
   forgottenThroughId: z.number().int().nonnegative().optional(),
   compressions: z.number().int().nonnegative().default(0),
   reward: rewardSchema.optional(),
-  // 兼容已存在的广告整理记录；测试版记录不带 rewardId，也不生成观看资格。
+  // 兼容已存在的广告整理记录；测试版与用量计费记录不带 rewardId，也不生成观看资格。
   lastCompaction: z
     .union([
       compactionResult.extend({ rewardId: z.string() }),
       compactionResult.extend({
-        source: z.literal("preview"),
+        source: z.enum(["preview", "usage"]),
         requestId: z.string().uuid(),
       }),
     ])

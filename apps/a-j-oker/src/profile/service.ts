@@ -7,7 +7,7 @@ import { userProfileSchema, type UserProfile } from "@cfp/a-j-oker-contracts";
 import { AppError } from "../domain/contracts";
 import { referenceSchema, type ImageReference } from "../domain/media-policy";
 import { configuredImageStore } from "../storage/oss";
-import type { WechatIdentity } from "../payload-types";
+import type { Account, WechatIdentity } from "../payload-types";
 
 export const PROFILE_BODY_LIMIT = 192 * 1024;
 export const loginProfileSchema = z.object({
@@ -32,18 +32,22 @@ export function generatedProfile(owner: string): UserProfile {
     avatar: { emoji: emojis[parseInt(seed.slice(0, 2), 16) % emojis.length], color: colors[parseInt(seed.slice(2, 4), 16) % colors.length], image: false },
   };
 }
-function stored(row: WechatIdentity): StoredProfile {
+function stored(row: Pick<WechatIdentity, "owner" | "profile"> | Pick<Account, "owner" | "profile">): StoredProfile {
   if (row.profile == null) return generatedProfile(row.owner);
   const result = storedSchema.safeParse(row.profile);
   if (!result.success || result.data.avatar.image !== !!result.data.image) throw new AppError(503, "个人资料暂时无法读取，请稍后重试");
   return result.data;
 }
 export async function profileBinding(payload: Payload, owner: string) {
+  if (payload.collections?.accounts) {
+    const account = (await payload.find({ collection: "accounts", overrideAccess: true, limit: 1, where: { owner: { equals: owner } } })).docs[0];
+    if (account) return account;
+  }
   return (await payload.find({ collection: "wechat-identities", overrideAccess: true, limit: 1, where: { owner: { equals: owner } } })).docs[0];
 }
 export async function readProfile(payload: Payload, owner: string): Promise<UserProfile> {
   const row = await profileBinding(payload, owner);
-  if (!row) throw new AppError(403, "请先微信登录");
+  if (!row) throw new AppError(403, "请先登录账号");
   return userProfileSchema.parse(stored(row));
 }
 function imageStore(owner: string, reference: ImageReference, factory = configuredImageStore) {
@@ -51,7 +55,14 @@ function imageStore(owner: string, reference: ImageReference, factory = configur
   if (!reference.key.startsWith(prefix(owner)) || !store || store.bucket !== reference.bucket || store.region !== reference.region) throw new AppError(503, "头像存储暂不可用，请保留当前身份并重试");
   return store;
 }
-export async function saveLoginProfile(payload: Payload, row: WechatIdentity, input: z.output<typeof loginProfileSchema>, factory = configuredImageStore, assertLease: () => Promise<void> = async () => {}) {
+async function persistProfile(
+  payload: Payload,
+  collection: "accounts" | "wechat-identities",
+  row: Pick<Account, "id" | "owner" | "profile"> | Pick<WechatIdentity, "id" | "owner" | "profile">,
+  input: z.output<typeof loginProfileSchema>,
+  factory = configuredImageStore,
+  assertLease: () => Promise<void> = async () => {},
+) {
   const previous = stored(row);
   const profile: StoredProfile = { ...previous, nickname: input.nickname || previous.nickname };
   if (input.avatarBase64) {
@@ -71,14 +82,19 @@ export async function saveLoginProfile(payload: Payload, row: WechatIdentity, in
     profile.image = referenceSchema.parse({ provider: "oss", bucket: store.bucket, region: store.region, key, sha256: hash(bytes), byteLength: bytes.length });
     profile.avatar = { ...previous.avatar, image: true };
   }
-  // Keep uncertain writes for owner-prefix cleanup, rather than delete an object
-  // that a successfully committed profile might already reference.
   await assertLease();
-  await payload.update({ collection: "wechat-identities", overrideAccess: true, id: row.id, data: { profile } });
+  await payload.update({ collection, overrideAccess: true, id: row.id, data: { profile } });
   if (previous.image && previous.image.key !== profile.image?.key) {
     try { await imageStore(row.owner, previous.image, factory).remove?.(previous.image.key); }
     catch { /* Orphan remains private; account deletion/expiry purges its namespace. */ }
   }
+}
+export async function saveLoginProfile(payload: Payload, row: WechatIdentity | Account, input: z.output<typeof loginProfileSchema>, factory = configuredImageStore, assertLease: () => Promise<void> = async () => {}) {
+  const collection = "key" in row ? "wechat-identities" : "accounts";
+  await persistProfile(payload, collection, row, input, factory, assertLease);
+}
+export async function saveAccountProfile(payload: Payload, row: Account, input: z.output<typeof loginProfileSchema>, factory = configuredImageStore, assertLease: () => Promise<void> = async () => {}) {
+  await persistProfile(payload, "accounts", row, input, factory, assertLease);
 }
 export async function readAvatar(payload: Payload, owner: string, factory = configuredImageStore) {
   const row = await profileBinding(payload, owner);

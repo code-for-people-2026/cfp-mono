@@ -35,3 +35,13 @@
 
 .age-avatar-option{position:relative;flex-shrink:0}
 .age-panel .age-avatar-reset{position:absolute;right:-6px;top:-5px;display:flex;align-items:center;justify-content:center;width:20px;height:20px;min-height:0;padding:0;border-radius:50%;background:#fffdf6;color:#647566;line-height:1;font-size:16px;border:1px solid #dce3d6}
+.web-auth-tabs{display:flex;gap:8px;padding:4px;margin:0 0 14px;border-radius:12px;background:#f0f3ea}
+.age-panel .web-auth-tab{flex:1;min-height:36px;padding:6px 10px;border-radius:9px;font-size:13px;color:#5a6c5e}
+.age-panel .web-auth-tab.is-active{background:#fffdf6;color:#23483b;font-weight:600;box-shadow:0 1px 4px #102e2b14}
+.web-auth-box{display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.web-qr-image{width:196px;height:196px;margin:6px auto;border-radius:12px;border:1px solid #dce3d6;background:#fff}
+.web-qr-demo{padding:14px;border-radius:12px;border:1px dashed #b9c9b8;background:#f5f8f1;display:flex;flex-direction:column;gap:8px}
+.web-qr-demo-title{font-size:13px;font-weight:600;color:#23483b}
+.web-sms-row{display:flex;gap:8px;align-items:center}
+.web-sms-code{flex:1;margin:0}
+.age-panel .web-sms-send{min-width:96px;height:46px;padding:0 12px;border-radius:10px;background:#e8efe5;color:#23483b;font-size:13px;font-weight:500}

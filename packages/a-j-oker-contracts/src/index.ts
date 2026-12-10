@@ -1,9 +1,13 @@
 export * from "./age";
+export * from "./auth";
+export * from "./billing";
 export * from "./profile";
 export * from "./service-scope";
 export * from "./presentation";
 export * from "./retry-lineage";
 import { z } from "zod";
+import { webAuthConfigSchema } from "./auth";
+import { publicPoolSchema } from "./billing";
 import {
   legacyArtifactsSchema,
   presentationAvatarSchema,
@@ -201,6 +205,8 @@ export const settingsSchema = z.object({
   model: z.string(),
   origin: z.string(),
   advertisement: advertisementSchema,
+  webAuth: webAuthConfigSchema.optional(),
+  publicPool: publicPoolSchema.optional(),
 });
 export const memoryStatusSchema = z.object({
   revision: z.number().int().nonnegative().default(0),
@@ -215,8 +221,11 @@ export const memoryStatusSchema = z.object({
   summary: z.string(),
   rewardReady: z.boolean(),
   recoveryMode: z
-    .enum(["advertisement", "preview", "disabled"])
-    .default("advertisement"),
+    .enum(["advertisement", "preview", "usage", "disabled"])
+    .default("usage"),
+  compactCredits: z.number().int().positive().optional(),
+  freeCompactionsUsedToday: z.number().int().nonnegative().optional(),
+  freeCompactionsLimitToday: z.number().int().positive().optional(),
   advertisement: advertisementSchema,
 });
 export const modelContextSchema = z.object({

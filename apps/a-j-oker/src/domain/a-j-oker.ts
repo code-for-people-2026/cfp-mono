@@ -11,6 +11,13 @@ import {
 } from "@cfp/a-j-oker-contracts";
 import type { AJoker as AJokerRecord } from "../payload-types";
 import { reservePlatformCalls } from "../cms/platform-quota";
+import { CREDIT_PRICING, estimateChatCredits } from "../billing/config";
+import {
+  getAccountTier,
+  reserveUsageCredits,
+  settleUsageCredits,
+  type CreditReservation,
+} from "../billing/service";
 import { AJOKER_MAX_CALLS } from "../agent/limits";
 import { illustrationPng } from "./artifact-rendering";
 import { uploadedAiXmp } from "../labeling/upload-provenance";
@@ -34,7 +41,7 @@ import { PROMPT_VERSION } from "../agent/instruction";
 import type { Generator } from "../agent/runtime";
 import { DEFAULT_MODEL } from "../models/deepseek";
 import { ContextService } from "./context";
-import { FORGET_CONTEXT_GUIDANCE } from "./context-policy";
+import { estimateTokens, FORGET_CONTEXT_GUIDANCE } from "./context-policy";
 import { MAX_STORED_IMAGE_BYTES } from "./media-policy";
 import { MediaService } from "./media";
 import {
@@ -476,9 +483,15 @@ export class AJokerService {
           : "平台尚未配置 DeepSeek API Key，可先使用 BYOK 或外部 Agent",
       );
     const model = process.env.HELLO_MODEL || DEFAULT_MODEL;
-    const release = await this.repo.acquire(args.sessionId);
+    const isFreePlatformUser =
+      args.mode === "platform" &&
+      (await getAccountTier(this.repo.payload, this.repo.owner.id)).tier === "free";
+    const release = await this.repo.acquire(args.sessionId, {
+      singleActiveForOwner: isFreePlatformUser,
+    });
     return release.run(async () => {
     let row: AJokerRecord | undefined;
+    let creditReservation: CreditReservation | undefined;
     let reviewFailure: ContentReviewError | ServiceProblemError | undefined;
     const started = Date.now();
     try {
@@ -551,7 +564,22 @@ export class AJokerService {
         }
         return await this.completeProductGuidance(row.id, result.guidance, specialist);
       }
-      if (args.mode === "platform") await reservePlatformCalls(this.repo.payload, AJOKER_MAX_CALLS);
+      if (args.mode === "platform") {
+        creditReservation = await reserveUsageCredits(
+          this.repo.payload,
+          this.repo.owner.id,
+          {
+            kind: "usage_chat",
+            credits: CREDIT_PRICING.chatReserve,
+            minPersonalCredits: CREDIT_PRICING.chatMin,
+            reference: `turn:${row.id}`,
+            note: `会话 #${args.sessionId} 对话生成`,
+          },
+        );
+        if (creditReservation.source === "public_pool") {
+          await reservePlatformCalls(this.repo.payload, AJOKER_MAX_CALLS);
+        }
+      }
       const images = new ImageGenerationService(this.repo, this.media, this.moderate, this.imageReviewer, this.imageProvider);
       const imageState = readImageState(row);
       // begin() has both authenticated this response against its source form
@@ -638,6 +666,22 @@ export class AJokerService {
       const saved = await this.repo.get("a-j-oker", row.id);
       if (saved.status !== "completed")
         throw new AppError(502, "模型没有调用保存工具，本轮未产生吉祥话");
+      if (creditReservation) {
+        const inputText = String((saved.input as Inspiration).text || "");
+        const outputText = String(saved.aJoker || "");
+        const actual = estimateChatCredits(
+          estimateTokens(inputText),
+          estimateTokens(outputText),
+        );
+        await settleUsageCredits(
+          this.repo.payload,
+          this.repo.owner.id,
+          creditReservation,
+          actual,
+          `turn:${row.id}`,
+          `轮次 #${row.id} 实际用量结算（${actual} 点）`,
+        ).catch(() => undefined);
+      }
       return await this.repo.update("a-j-oker", row.id, {
         durationMs: Date.now() - started,
       });

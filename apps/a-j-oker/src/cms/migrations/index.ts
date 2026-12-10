@@ -21,6 +21,7 @@ import * as expertHandoffPreamble from "./20261117_100000_handoff_preamble";
 import * as firstAdminLatch from "./20261117_150000_first_admin_latch";
 import * as ageReviewConversationEvidence from "./20261117_170000_age_review_conversation_evidence";
 import * as renameAJoker from "./20261118_100000_rename_a_j_oker";
+import * as webAuthAndBilling from "./20261210_150000_web_auth_and_billing";
 
 export const migrations = [
   {
@@ -66,4 +67,5 @@ export const migrations = [
   { up: firstAdminLatch.up, down: firstAdminLatch.down, name: "20261117_150000_first_admin_latch" },
   { up: ageReviewConversationEvidence.up, down: ageReviewConversationEvidence.down, name: "20261117_170000_age_review_conversation_evidence" },
   { up: renameAJoker.up, down: renameAJoker.down, name: "20261118_100000_rename_a_j_oker" },
+  { up: webAuthAndBilling.up, down: webAuthAndBilling.down, name: "20261210_150000_web_auth_and_billing" },
 ];

@@ -9,7 +9,11 @@ export {
   type Mode,
 } from "@cfp/a-j-oker-contracts";
 import type { RunInterimMessage } from "@cfp/base-chat-protocol";
-export type Owner = { id: string; auth: "cookie" | "bearer" | "miniapp"; wechatKey?: string };
+export type Owner = {
+  id: string;
+  auth: "cookie" | "bearer" | "miniapp" | "web";
+  wechatKey?: string;
+};
 
 /**
  * Stable AJ progress stages transported through the generic AG-UI seam.

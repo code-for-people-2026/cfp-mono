@@ -9,6 +9,11 @@ import { SUMMARY_PROMPT_VERSION } from "../agent/summary-instruction";
 import { summarizeContext, type Summarizer } from "../agent/summarize";
 import { AppError } from "./contracts";
 import { reservePlatformCalls } from "../cms/platform-quota";
+import { CREDIT_PRICING, FREE_LIMITS } from "../billing/config";
+import {
+  getFreeCompactionsUsedToday,
+  reserveUsageCredits,
+} from "../billing/service";
 import {
   memorySchema,
   describeMemory,
@@ -70,17 +75,25 @@ export class ContextService {
     sessionId: number,
   ): Promise<MemoryStatus & { lastCompaction?: Memory["lastCompaction"] }> {
     const { memory, turns } = await this.read(sessionId);
+    const ad = adConfiguration();
+    const freeCompactionsUsedToday = await getFreeCompactionsUsedToday(
+      this.repo.payload,
+      this.repo.owner.id,
+    );
     return {
       ...describeMemory(memory, turns),
       rewardReady:
         memory.reward?.completedAt !== undefined &&
         memory.reward.expiresAt > this.now(),
-      advertisement: adConfiguration(),
+      advertisement: ad,
       recoveryMode: previewRecoveryEnabled()
         ? "preview"
-        : adConfiguration().mode === "disabled"
-          ? "disabled"
-          : "advertisement",
+        : ad.mode === "wechat"
+          ? "advertisement"
+          : "usage",
+      compactCredits: CREDIT_PRICING.compact,
+      freeCompactionsUsedToday,
+      freeCompactionsLimitToday: FREE_LIMITS.dailyCompactions,
     };
   }
   async modelContext(sessionId: number): Promise<ModelContext> {
@@ -215,11 +228,26 @@ export class ContextService {
       apiKey,
     );
   }
+  async compactUsage(
+    sessionId: number,
+    requestId: string,
+    revision: number,
+    apiKey?: string,
+  ) {
+    if (this.repo.owner.auth === "bearer")
+      throw new AppError(403, "请由用户在阿 J 先生页面发起上下文压缩");
+    return this.compactWithAccess(
+      sessionId,
+      { kind: "usage", id: requestId, revision },
+      apiKey,
+    );
+  }
   private async compactWithAccess(
     sessionId: number,
     access:
       | { kind: "advertisement"; id: string }
-      | { kind: "preview"; id: string; revision: number },
+      | { kind: "preview"; id: string; revision: number }
+      | { kind: "usage"; id: string; revision: number },
     apiKey?: string,
   ) {
     const release = await this.repo.acquire(sessionId);
@@ -230,12 +258,15 @@ export class ContextService {
       const previous = memory.lastCompaction;
       if (
         previous &&
-        (access.kind === "preview"
+        (access.kind === "preview" || access.kind === "usage"
           ? "requestId" in previous && previous.requestId === access.id
           : "rewardId" in previous && previous.rewardId === access.id)
       )
         return await this.view(sessionId);
-      if (access.kind === "preview" && access.revision !== memory.revision)
+      if (
+        (access.kind === "preview" || access.kind === "usage") &&
+        access.revision !== memory.revision
+      )
         throw new AppError(
           409,
           "记忆已在别处整理，请关闭面板并重新打开；本次未重复调用模型",
@@ -266,7 +297,18 @@ export class ContextService {
           409,
           "较早记录超过本版单次整理上限，原记录与整理资格保留，请联系开发者处理",
         );
-      if (!apiKey) await reservePlatformCalls(this.repo.payload, 1);
+      if (!apiKey) {
+        if (access.kind === "usage") {
+          await reserveUsageCredits(this.repo.payload, this.repo.owner.id, {
+            kind: "usage_compact",
+            credits: CREDIT_PRICING.compact,
+            reference: `compact:${access.id}`,
+            note: `会话 #${sessionId} 上下文压缩`,
+          });
+        } else {
+          await reservePlatformCalls(this.repo.payload, 1);
+        }
+      }
       let summary: string;
       try {
         summary = summarySchema.parse({
@@ -300,8 +342,8 @@ export class ContextService {
           : { forgottenThroughId: memory.forgottenThroughId }),
         compressions: memory.compressions + 1,
         lastCompaction: {
-          ...(access.kind === "preview"
-            ? { source: "preview" as const, requestId: access.id }
+          ...(access.kind === "preview" || access.kind === "usage"
+            ? { source: access.kind, requestId: access.id }
             : { rewardId: access.id }),
           beforeTokens,
           afterTokens,

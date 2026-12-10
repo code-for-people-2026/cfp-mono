@@ -7,7 +7,20 @@ import {
 } from "@cfp/a-j-oker-contracts";
 import { interactionStatusSchema } from "@cfp/a-j-oker-contracts";
 import { safetyStatusSchema, safetyReceiptSchema } from "@cfp/a-j-oker-contracts";
-import { userProfileSchema, ageStatusSchema, ageChallengeResultSchema, wechatLoginResultSchema } from "@cfp/a-j-oker-contracts";
+import {
+  userProfileSchema,
+  ageStatusSchema,
+  ageChallengeResultSchema,
+  wechatLoginResultSchema,
+  accountBindingsSchema,
+  smsSendResultSchema,
+  webLoginResultSchema,
+  wechatQrCreateResultSchema,
+  wechatQrStatusResultSchema,
+  publicPoolSchema,
+  billingStatusSchema,
+  rechargeOrderSchema,
+} from "@cfp/a-j-oker-contracts";
 import type { AgeDeclaration } from "@cfp/a-j-oker-contracts";
 import { labeledAiText } from "./ai-copy";
 import { privacyPolicySchema, privacyStatusSchema, recoveryCodeSchema, recoveredIdentitySchema, logoutSchema, deletionSchema, type PrivacyStatus } from "@cfp/a-j-oker-contracts";
@@ -339,6 +352,76 @@ export const compactPreview = (
     mode: "platform",
   });
 };
+export const compactUsage = (
+  sessionId: number,
+  requestId: string,
+  revision: number,
+) =>
+  request("context/usage-compact", memoryStatusSchema, "POST", {
+    sessionId,
+    requestId,
+    revision,
+    mode: "platform",
+  });
+export function isWechatBrowser() {
+  return (
+    typeof navigator !== "undefined" &&
+    /MicroMessenger/i.test(navigator.userAgent || "")
+  );
+}
+export function startWechatOaLogin(mode: "login" | "bind" = "login") {
+  if (typeof window === "undefined") return;
+  window.location.href = `/api/hello/auth/wechat-oa/start?mode=${mode}`;
+}
+export const createWechatQr = (mode: "login" | "bind" = "login") =>
+  request("auth/wechat-qr/create", wechatQrCreateResultSchema, "POST", { mode });
+export const getWechatQrStatus = (ticket: string) =>
+  request(
+    `auth/wechat-qr/status?ticket=${encodeURIComponent(ticket)}`,
+    wechatQrStatusResultSchema,
+  );
+export async function confirmDemoWechatQr(ticket: string) {
+  await Taro.request({
+    url: `${origin}/api/hello/auth/wechat-qr/demo-confirm?ticket=${encodeURIComponent(ticket)}`,
+    method: "GET",
+  });
+}
+export const exchangeWechatQr = (body: {
+  ticket: string;
+  noticeVersion?: string;
+  nickname?: string;
+  avatarBase64?: string;
+}) => request("auth/wechat-qr/exchange", webLoginResultSchema, "POST", body);
+export const sendSmsCode = (phone: string, purpose: "login" | "bind" = "login") =>
+  request("auth/sms/send", smsSendResultSchema, "POST", { phone, purpose });
+export const loginWithSms = (body: {
+  phone: string;
+  code: string;
+  consent: true;
+  noticeVersion?: string;
+  nickname?: string;
+}) => request("auth/sms/verify", webLoginResultSchema, "POST", body);
+export const getAccountBindings = () =>
+  request("auth/bindings", accountBindingsSchema);
+export const bindPhoneWithSms = (phone: string, code: string) =>
+  request("auth/bind-phone", accountBindingsSchema, "POST", { phone, code });
+export const unbindAccount = (target: "phone" | "wechat") =>
+  request("auth/unbind", accountBindingsSchema, "POST", { target });
+export const getPublicPool = () =>
+  request("billing/public-pool", publicPoolSchema);
+export const getBillingStatus = () =>
+  request("billing/status", billingStatusSchema);
+export const donateCredits = (amount: number, note?: string) =>
+  request("billing/donate", billingStatusSchema, "POST", {
+    amount,
+    ...(note?.trim() ? { note: note.trim() } : {}),
+  });
+export const createRechargeOrder = (
+  packageId: string,
+  provider: "manual" | "wechat_pay" | "alipay" = "manual",
+) => request("billing/orders", rechargeOrderSchema, "POST", { packageId, provider });
+export const redeemCreditCode = (code: string) =>
+  request("billing/redeem", billingStatusSchema, "POST", { code });
 export async function generate(
   sessionId: number,
   id: string,

@@ -1,4 +1,4 @@
-import type { UserProfile } from "@cfp/a-j-oker-contracts";
+import type { PublicPoolStatus, UserProfile } from "@cfp/a-j-oker-contracts";
 import { AccountProfile } from "./profile";
 import { useEffect, useState } from "react";
 import { Button, Input, ScrollView, Text, View } from "@tarojs/components";
@@ -18,11 +18,13 @@ type Props = {
   settingsDisabled?: boolean;
   memoryFull: boolean;
   memory?: MemoryStatus;
+  publicPool?: PublicPoolStatus;
   onOpen: () => void;
   onClose: () => void;
   onNew: () => void;
   onSelect: (id: number) => void;
   onMemory: () => void;
+  onBilling?: () => void;
   onSettings: () => void;
 };
 export function ChatNavigation(props: Props) {
@@ -186,6 +188,20 @@ export function ChatNavigation(props: Props) {
               )}
             </ScrollView>
             <View className="drawer-footer">
+              {props.publicPool && (
+                <Button
+                  className="control drawer-pool-pill"
+                  disabled={(props.settingsDisabled ?? props.disabled) || undefined}
+                  onClick={() => props.onBilling?.()}
+                >
+                  <Text className="drawer-pool-title">
+                    今日公共池余 {props.publicPool.remainingCredits.toLocaleString()} / {props.publicPool.totalCredits.toLocaleString()} 点
+                  </Text>
+                  <Text className="drawer-pool-sub">
+                    含捐赠 +{props.publicPool.donatedCredits.toLocaleString()} 点 · 充值 / 捐赠 ↗
+                  </Text>
+                </Button>
+              )}
               <MemoryMeter
                 memory={props.memory}
                 disabled={props.disabled}

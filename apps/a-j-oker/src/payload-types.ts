@@ -87,6 +87,15 @@ export interface Config {
     'wechat-identities': WechatIdentity;
     'age-profiles': AgeProfile;
     'age-locks': AgeLock;
+    accounts: Account;
+    'auth-identities': AuthIdentity;
+    'auth-challenges': AuthChallenge;
+    'credit-accounts': CreditAccount;
+    'credit-ledger': CreditLedger;
+    'public-credit-pools': PublicCreditPool;
+    'recharge-orders': RechargeOrder;
+    'redemption-codes': RedemptionCode;
+    'wechat-oa-tokens': WechatOaToken;
     'platform-model-quotas': PlatformModelQuota;
     admins: Admin;
     credentials: Credential;
@@ -122,6 +131,15 @@ export interface Config {
     'wechat-identities': WechatIdentitiesSelect<false> | WechatIdentitiesSelect<true>;
     'age-profiles': AgeProfilesSelect<false> | AgeProfilesSelect<true>;
     'age-locks': AgeLocksSelect<false> | AgeLocksSelect<true>;
+    accounts: AccountsSelect<false> | AccountsSelect<true>;
+    'auth-identities': AuthIdentitiesSelect<false> | AuthIdentitiesSelect<true>;
+    'auth-challenges': AuthChallengesSelect<false> | AuthChallengesSelect<true>;
+    'credit-accounts': CreditAccountsSelect<false> | CreditAccountsSelect<true>;
+    'credit-ledger': CreditLedgerSelect<false> | CreditLedgerSelect<true>;
+    'public-credit-pools': PublicCreditPoolsSelect<false> | PublicCreditPoolsSelect<true>;
+    'recharge-orders': RechargeOrdersSelect<false> | RechargeOrdersSelect<true>;
+    'redemption-codes': RedemptionCodesSelect<false> | RedemptionCodesSelect<true>;
+    'wechat-oa-tokens': WechatOaTokensSelect<false> | WechatOaTokensSelect<true>;
     'platform-model-quotas': PlatformModelQuotasSelect<false> | PlatformModelQuotasSelect<true>;
     admins: AdminsSelect<false> | AdminsSelect<true>;
     credentials: CredentialsSelect<false> | CredentialsSelect<true>;
@@ -693,6 +711,159 @@ export interface AgeLock {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "accounts".
+ */
+export interface Account {
+  id: number;
+  owner: string;
+  maskedPhone?: string | null;
+  noticeVersion?: string | null;
+  consentedAt?: string | null;
+  profile?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "auth-identities".
+ */
+export interface AuthIdentity {
+  id: number;
+  owner: string;
+  provider: 'wechat_oa' | 'wechat_unionid' | 'wechat_miniapp' | 'phone';
+  subjectHash: string;
+  displayHint?: string | null;
+  verifiedAt?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "auth-challenges".
+ */
+export interface AuthChallenge {
+  id: number;
+  kind: 'sms_login' | 'sms_bind' | 'wechat_qr' | 'wechat_oa_state';
+  challengeKey: string;
+  secretHash?: string | null;
+  owner?: string | null;
+  status: 'pending' | 'confirmed' | 'consumed' | 'expired';
+  attempts?: number | null;
+  payload?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  expiresAt: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "credit-accounts".
+ */
+export interface CreditAccount {
+  id: number;
+  owner: string;
+  balance: number;
+  totalRecharged: number;
+  totalDonated: number;
+  totalSpent: number;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "credit-ledger".
+ */
+export interface CreditLedger {
+  id: number;
+  owner: string;
+  kind: 'recharge' | 'redemption' | 'usage_chat' | 'usage_compact' | 'usage_image' | 'donation_out' | 'refund';
+  source: 'personal' | 'public_pool';
+  delta: number;
+  balanceAfter: number;
+  reference?: string | null;
+  note?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "public-credit-pools".
+ */
+export interface PublicCreditPool {
+  id: number;
+  day: string;
+  baseCredits: number;
+  donatedCredits: number;
+  usedCredits: number;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "recharge-orders".
+ */
+export interface RechargeOrder {
+  id: number;
+  orderNo: string;
+  owner: string;
+  packageId: string;
+  amountFen: number;
+  credits: number;
+  provider: 'manual' | 'redemption' | 'wechat_pay' | 'alipay';
+  status: 'pending' | 'paid' | 'cancelled' | 'expired';
+  providerTradeNo?: string | null;
+  paidAt?: string | null;
+  expiresAt?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * 由管理员创建并发放给用户的额度兑换码；用户核销后自动转为个人付费额度。
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "redemption-codes".
+ */
+export interface RedemptionCode {
+  id: number;
+  code: string;
+  credits: number;
+  status: 'active' | 'redeemed' | 'disabled';
+  redeemedBy?: string | null;
+  redeemedAt?: string | null;
+  expiresAt?: string | null;
+  note?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "wechat-oa-tokens".
+ */
+export interface WechatOaToken {
+  id: number;
+  appId: string;
+  accessToken: string;
+  expiresAt: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "platform-model-quotas".
  */
 export interface PlatformModelQuota {
@@ -737,7 +908,7 @@ export interface Credential {
   owner: string;
   digest: string;
   wechatKey?: string | null;
-  kind: 'cookie' | 'bearer' | 'miniapp';
+  kind: 'cookie' | 'bearer' | 'miniapp' | 'web';
   expiresAt: string;
   updatedAt: string;
   createdAt: string;
@@ -1278,6 +1449,132 @@ export interface AgeProfilesSelect<T extends boolean = true> {
 export interface AgeLocksSelect<T extends boolean = true> {
   key?: T;
   nonce?: T;
+  expiresAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "accounts_select".
+ */
+export interface AccountsSelect<T extends boolean = true> {
+  owner?: T;
+  maskedPhone?: T;
+  noticeVersion?: T;
+  consentedAt?: T;
+  profile?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "auth-identities_select".
+ */
+export interface AuthIdentitiesSelect<T extends boolean = true> {
+  owner?: T;
+  provider?: T;
+  subjectHash?: T;
+  displayHint?: T;
+  verifiedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "auth-challenges_select".
+ */
+export interface AuthChallengesSelect<T extends boolean = true> {
+  kind?: T;
+  challengeKey?: T;
+  secretHash?: T;
+  owner?: T;
+  status?: T;
+  attempts?: T;
+  payload?: T;
+  expiresAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "credit-accounts_select".
+ */
+export interface CreditAccountsSelect<T extends boolean = true> {
+  owner?: T;
+  balance?: T;
+  totalRecharged?: T;
+  totalDonated?: T;
+  totalSpent?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "credit-ledger_select".
+ */
+export interface CreditLedgerSelect<T extends boolean = true> {
+  owner?: T;
+  kind?: T;
+  source?: T;
+  delta?: T;
+  balanceAfter?: T;
+  reference?: T;
+  note?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "public-credit-pools_select".
+ */
+export interface PublicCreditPoolsSelect<T extends boolean = true> {
+  day?: T;
+  baseCredits?: T;
+  donatedCredits?: T;
+  usedCredits?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "recharge-orders_select".
+ */
+export interface RechargeOrdersSelect<T extends boolean = true> {
+  orderNo?: T;
+  owner?: T;
+  packageId?: T;
+  amountFen?: T;
+  credits?: T;
+  provider?: T;
+  status?: T;
+  providerTradeNo?: T;
+  paidAt?: T;
+  expiresAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "redemption-codes_select".
+ */
+export interface RedemptionCodesSelect<T extends boolean = true> {
+  code?: T;
+  credits?: T;
+  status?: T;
+  redeemedBy?: T;
+  redeemedAt?: T;
+  expiresAt?: T;
+  note?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "wechat-oa-tokens_select".
+ */
+export interface WechatOaTokensSelect<T extends boolean = true> {
+  appId?: T;
+  accessToken?: T;
   expiresAt?: T;
   updatedAt?: T;
   createdAt?: T;

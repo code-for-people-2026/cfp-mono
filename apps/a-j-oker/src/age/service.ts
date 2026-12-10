@@ -8,6 +8,8 @@ import { withAgeLock } from "./lock";
 import { verifyAge, type AgeVerifier } from "./provider";
 import { bindAgeRestriction, latestAgeReviewCase, requestAgeReview, requireAgeRiskCase, requireApprovedReview, reviewProjection, type AgeRiskEvidenceSource } from "./review";
 import { transaction } from "../operations/transaction";
+import { hasVerifiedAccount } from "../auth/accounts";
+import { webAuthConfiguration } from "../auth/config";
 
 export async function ageProfile(payload: Payload, owner: string, req?: PayloadRequest) {
   return (await payload.find({ collection: "age-profiles", overrideAccess: true, req, limit: 1, where: { owner: { equals: owner } } })).docs[0];
@@ -15,6 +17,9 @@ export async function ageProfile(payload: Payload, owner: string, req?: PayloadR
 export class AgeService {
   constructor(readonly payload: Payload, readonly owner: Owner, private verify: AgeVerifier = verifyAge) {}
   private async bound(req?: PayloadRequest) {
+    if (this.owner.auth === "web") {
+      return hasVerifiedAccount(this.payload, this.owner.id, req);
+    }
     if (!this.owner.wechatKey) return false;
     return !!(await this.payload.find({ collection: "wechat-identities", overrideAccess: true, req, limit: 1, where: { and: [{ owner: { equals: this.owner.id } }, { key: { equals: this.owner.wechatKey } }] } })).docs.length;
   }
@@ -23,7 +28,7 @@ export class AgeService {
     if (["deleting", "deleted", "withdrawn"].includes(String(profile?.state))) throw new AppError(403, "此身份已停止处理，请先查看隐私与数据设置");
   }
   private async personal() {
-    if (this.owner.auth !== "miniapp" || !await this.bound()) throw new AppError(403, "请本人先在微信小程序完成微信登录");
+    if ((this.owner.auth !== "miniapp" && this.owner.auth !== "web") || !await this.bound()) throw new AppError(403, "请先完成微信或手机号登录");
     await this.mayProcess();
   }
   private async save(data: Partial<AgeProfile>, req?: PayloadRequest) {
@@ -49,16 +54,16 @@ export class AgeService {
       source: typeof profile?.source === "string" ? profile.source : null,
       assurance: profile?.assurance === "identity_details_match" ? "identity_details_match" : null,
       additionalVerification: profile?.additionalVerification === "required" ? "required" : "not_requested",
-      notice: ageNotice(), configuration: { wechat: wechatConfigured(), provider: providerConfigured(), providerName: ageProvider() },
+      notice: ageNotice(), configuration: { wechat: wechatConfigured(), wechatOa: webAuthConfiguration().wechatOa, wechatOaDemo: webAuthConfiguration().wechatOaDemo, sms: webAuthConfiguration().sms, smsDemo: webAuthConfiguration().smsDemo, provider: providerConfigured(), providerName: ageProvider() },
       ...reviewProjection(profile, reviewCase),
     };
   }
   async requireLogin() {
-    if (!await this.bound()) throw new AppError(403, "请先微信登录");
+    if (!await this.bound()) throw new AppError(403, "请先完成微信或手机号登录");
   }
   async requireCapability() {
     const status = await this.status();
-    if (!status.allowed) throw new AppError(403, "请先完成微信登录与有效年龄核验；未成年、未知或需复核时暂不开放生成、上传、广告整理和外部连接。仍可使用隐私与反馈入口。");
+    if (!status.allowed) throw new AppError(403, "请先完成账号登录与有效年龄核验；未成年、未知或需复核时暂不开放生成、上传、记忆整理和外部连接。仍可使用隐私与反馈入口。");
   }
   async challenge(value: unknown) {
     await this.personal();

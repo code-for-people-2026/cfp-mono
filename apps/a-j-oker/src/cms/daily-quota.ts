@@ -26,7 +26,7 @@ export function quotaDatabasePath(payload: Payload) {
 export async function reserveDailyQuota(payload: Payload, {
   namespace, counters, exhaustedMessage, unavailableMessage,
 }: {
-  namespace: "admission" | "image" | "image-review";
+  namespace: "admission" | "image" | "image-review" | "sms";
   counters: readonly [Counter, Counter];
   exhaustedMessage: string;
   unavailableMessage: string;
