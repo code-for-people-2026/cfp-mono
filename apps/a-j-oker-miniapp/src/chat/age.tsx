@@ -254,8 +254,8 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
             {!status?.configuration.wechat && <Text className="age-hint">登录暂不可用，请稍后再试</Text>}
           </> : <>
             <View className="web-auth-tabs">
-              <Button className={`web-auth-tab${webMethod === "wechat" ? " is-active" : ""}`} disabled={busy} onClick={() => { setWebMethod("wechat"); setMessage(""); }}>微信登录</Button>
-              <Button className={`web-auth-tab${webMethod === "sms" ? " is-active" : ""}`} disabled={busy} onClick={() => { setWebMethod("sms"); setMessage(""); }}>手机号登录</Button>
+              <Button className={`web-auth-tab${webMethod === "wechat" ? " is-active" : ""}${!wechatOaAvailable ? " is-unavailable" : ""}`} disabled={busy || !wechatOaAvailable} onClick={() => { if (!wechatOaAvailable) return; setWebMethod("wechat"); setMessage(""); }}>{wechatOaAvailable ? "微信登录" : "微信登录（待开放）"}</Button>
+              <Button className={`web-auth-tab${webMethod === "sms" ? " is-active" : ""}${!smsAvailable ? " is-unavailable" : ""}`} disabled={busy || !smsAvailable} onClick={() => { if (!smsAvailable) return; setWebMethod("sms"); setMessage(""); }}>{smsAvailable ? "手机号登录" : "手机号登录（待开放）"}</Button>
             </View>
             {webMethod === "wechat" ? (
               !wechatOaAvailable ? (
