@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Pull a prebuilt a-j-oker image from ACR and roll out cfp-aj-web on ECS with
-# automatic rollback and bounded disk retention. Never builds on ECS.
+# Pull-only rollout manager for cfp-aj-web on ECS. Never builds on ECS.
+# Subcommands:
+#   deploy   - Pull image, swap container with rollback slot, verify local readiness.
+#              Keeps cfp-aj-web-rollback intact until external smoke test passes.
+#   finalize - Retire rollback container and prune stale cfp-a-j-oker images
+#              (preserving current + 1 distinct previous image, never touching other services).
+#   rollback - Restore cfp-aj-web-rollback if external smoke test fails.
 set -euo pipefail
 
-IMAGE="${AJ_WEB_IMAGE:?AJ_WEB_IMAGE (registry/namespace/repo:tag@sha256:...) is required}"
-RELEASE_TAG="${AJ_WEB_RELEASE:?AJ_WEB_RELEASE is required}"
-
+ACTION="${1:-deploy}"
 CONTAINER_NAME="${AJ_WEB_CONTAINER:-cfp-aj-web}"
 ROLLBACK_NAME="${CONTAINER_NAME}-rollback"
 ENV_FILE="${AJ_WEB_ENV_FILE:-/opt/cfp-hello-agent/private/aj-web.env}"
@@ -18,110 +21,156 @@ LOCK_FILE="/var/lock/cfp-aj-web-deploy.lock"
 exec 9>"$LOCK_FILE"
 flock -n 9 || { echo "Another cfp-aj-web deployment is in progress" >&2; exit 1; }
 
-[[ -f "$ENV_FILE" ]] || { echo "Missing env file: $ENV_FILE" >&2; exit 1; }
-[[ -d "$DATA_DIR" ]] || { echo "Missing data dir: $DATA_DIR" >&2; exit 1; }
-[[ -d "$LEDGER_DIR" ]] || { echo "Missing ledger dir: $LEDGER_DIR" >&2; exit 1; }
-
-echo "[1/5] Pulling prebuilt image: $IMAGE"
-docker pull "$IMAGE"
-
-PREV_IMAGE_ID=""
-HAD_PREV="false"
-if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
-  HAD_PREV="true"
-  PREV_IMAGE_ID="$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME")"
-fi
-
-rollback() {
-  echo "Deployment verification failed; rolling back to previous container..." >&2
-  docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
-  if [[ "$HAD_PREV" == "true" ]] && docker inspect "$ROLLBACK_NAME" >/dev/null 2>&1; then
-    docker rename "$ROLLBACK_NAME" "$CONTAINER_NAME"
-    docker start "$CONTAINER_NAME" >/dev/null
-    for _ in $(seq 1 30); do
-      if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
-        echo "Rollback succeeded: previous $CONTAINER_NAME is healthy." >&2
-        return 0
-      fi
-      sleep 1
-    done
-    echo "WARNING: Rollback container started but did not pass $HEALTH_URL within 30s." >&2
-  fi
+wait_ready() {
+  local max_attempts="${1:-60}"
+  local check_running="${2:-true}"
+  local body=""
+  for i in $(seq 1 "$max_attempts"); do
+    if body="$(curl -fsS "$HEALTH_URL" 2>/dev/null)"; then
+      echo "Ready after ${i}s: ${body}"
+      return 0
+    fi
+    if [[ "$check_running" == "true" ]] && ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+      echo "Container $CONTAINER_NAME exited prematurely:" >&2
+      docker logs "$CONTAINER_NAME" --tail 40 >&2 || true
+      return 1
+    fi
+    sleep 1
+  done
+  echo "Readiness check ($HEALTH_URL) timed out after ${max_attempts}s" >&2
+  docker logs "$CONTAINER_NAME" --tail 40 >&2 || true
+  return 1
 }
 
-echo "[2/5] Preparing rollback container slot"
-docker rm -f "$ROLLBACK_NAME" >/dev/null 2>&1 || true
-if [[ "$HAD_PREV" == "true" ]]; then
-  docker stop --time 20 "$CONTAINER_NAME" >/dev/null || true
-  docker rename "$CONTAINER_NAME" "$ROLLBACK_NAME"
-fi
-
-echo "[3/5] Starting new $CONTAINER_NAME ($RELEASE_TAG)"
-if ! docker run -d \
-  --name "$CONTAINER_NAME" \
-  --restart unless-stopped \
-  --init \
-  --env-file "$ENV_FILE" \
-  -e "HELLO_RELEASE=${RELEASE_TAG}" \
-  -p "127.0.0.1:${HOST_PORT}:3310" \
-  -v "${DATA_DIR}:/data" \
-  -v "${LEDGER_DIR}:/privacy-ledger" \
-  --memory 1g \
-  --cpus 1.0 \
-  --security-opt no-new-privileges:true \
-  --cap-drop ALL \
-  --log-driver json-file \
-  --log-opt max-size=10m \
-  --log-opt max-file=3 \
-  "$IMAGE" >/dev/null; then
-  rollback
-  exit 1
-fi
-
-echo "[4/5] Verifying readiness ($HEALTH_URL)"
-READY="false"
-for i in $(seq 1 60); do
-  if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
-    READY="true"
-    echo "Ready after ${i}s: $(curl -fsS "$HEALTH_URL")"
-    break
+do_rollback() {
+  echo "Rolling back $CONTAINER_NAME to $ROLLBACK_NAME..." >&2
+  if ! docker inspect "$ROLLBACK_NAME" >/dev/null 2>&1; then
+    echo "No rollback container ($ROLLBACK_NAME) found." >&2
+    return 1
   fi
-  if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    echo "Container $CONTAINER_NAME exited prematurely:" >&2
-    docker logs "$CONTAINER_NAME" --tail 40 >&2 || true
-    break
+  docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  docker rename "$ROLLBACK_NAME" "$CONTAINER_NAME"
+  docker start "$CONTAINER_NAME" >/dev/null
+  if wait_ready 30 false; then
+    echo "Rollback succeeded: previous $CONTAINER_NAME is healthy." >&2
+    return 0
   fi
-  sleep 1
-done
+  echo "WARNING: Rollback container started but failed $HEALTH_URL within 30s." >&2
+  return 1
+}
 
-if [[ "$READY" != "true" ]]; then
-  docker logs "$CONTAINER_NAME" --tail 40 >&2 || true
-  rollback
-  exit 1
-fi
+do_deploy() {
+  local image="${AJ_WEB_IMAGE:?AJ_WEB_IMAGE (registry/namespace/repo:tag@sha256:...) is required}"
+  local release_tag="${AJ_WEB_RELEASE:?AJ_WEB_RELEASE is required}"
 
-echo "[5/5] Retiring old rollback container & pruning stale a-j-oker images (keeping current + 1 previous)"
-docker rm -f "$ROLLBACK_NAME" >/dev/null 2>&1 || true
+  [[ -f "$ENV_FILE" ]] || { echo "Missing env file: $ENV_FILE" >&2; exit 1; }
+  [[ -d "$DATA_DIR" ]] || { echo "Missing data dir: $DATA_DIR" >&2; exit 1; }
+  [[ -d "$LEDGER_DIR" ]] || { echo "Missing ledger dir: $LEDGER_DIR" >&2; exit 1; }
 
-NEW_IMAGE_ID="$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME")"
-# Prune unreferenced build cache and older cfp-a-j-oker / cfp-hello-agent images not used by any running container,
-# while preserving the immediate previous image (PREV_IMAGE_ID) for instant local rollback if needed.
-docker builder prune --all --force >/dev/null 2>&1 || true
-mapfile -t RUNNING_IDS < <(docker ps -q | xargs -r docker inspect --format '{{.Image}}' | sort -u)
-for img_id in $(docker images --no-trunc --format '{{.Repository}} {{.ID}}' | awk '$1 ~ /(cfp-a-j-oker|cfp-hello-agent)$/ {print $2}' | sort -u); do
-  [[ "$img_id" == "$NEW_IMAGE_ID" ]] && continue
-  [[ -n "$PREV_IMAGE_ID" && "$img_id" == "$PREV_IMAGE_ID" ]] && continue
-  in_use="false"
-  for rid in "${RUNNING_IDS[@]}"; do
-    if [[ "$img_id" == "$rid" ]]; then
-      in_use="true"
-      break
+  echo "[1/4] Pulling prebuilt image: $image"
+  docker pull "$image"
+
+  local had_prev="false"
+  if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    had_prev="true"
+  fi
+
+  echo "[2/4] Preparing rollback container slot ($ROLLBACK_NAME)"
+  docker rm -f "$ROLLBACK_NAME" >/dev/null 2>&1 || true
+  if [[ "$had_prev" == "true" ]]; then
+    docker stop --time 20 "$CONTAINER_NAME" >/dev/null || true
+    docker rename "$CONTAINER_NAME" "$ROLLBACK_NAME"
+  fi
+
+  echo "[3/4] Starting new $CONTAINER_NAME ($release_tag)"
+  if ! docker run -d \
+    --name "$CONTAINER_NAME" \
+    --restart unless-stopped \
+    --init \
+    --env-file "$ENV_FILE" \
+    -e "HELLO_RELEASE=${release_tag}" \
+    -p "127.0.0.1:${HOST_PORT}:3310" \
+    -v "${DATA_DIR}:/data" \
+    -v "${LEDGER_DIR}:/privacy-ledger" \
+    --memory 1g \
+    --cpus 1.0 \
+    --security-opt no-new-privileges:true \
+    --cap-drop ALL \
+    --log-driver json-file \
+    --log-opt max-size=10m \
+    --log-opt max-file=3 \
+    "$image" >/dev/null; then
+    if [[ "$had_prev" == "true" ]]; then
+      do_rollback || true
     fi
-  done
-  if [[ "$in_use" == "false" ]]; then
-    docker rmi -f "$img_id" >/dev/null 2>&1 || true
+    exit 1
   fi
-done
 
-df -h /
-echo "DEPLOY_AJ_WEB_OK"
+  echo "[4/4] Verifying local readiness ($HEALTH_URL)"
+  if ! wait_ready 60 true; then
+    if [[ "$had_prev" == "true" ]]; then
+      do_rollback || true
+    fi
+    exit 1
+  fi
+
+  echo "DEPLOY_STAGED_OK (rollback slot kept until external smoke passes)"
+}
+
+do_finalize() {
+  echo "[finalize] Retiring rollback container and pruning stale cfp-a-j-oker images"
+  local current_id=""
+  local prev_id=""
+  if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    current_id="$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME")"
+  fi
+  if docker inspect "$ROLLBACK_NAME" >/dev/null 2>&1; then
+    prev_id="$(docker inspect --format '{{.Image}}' "$ROLLBACK_NAME")"
+    docker rm -f "$ROLLBACK_NAME" >/dev/null 2>&1 || true
+  fi
+
+  # Collect images referenced by ANY container (running or stopped) so sibling services are never touched.
+  mapfile -t USED_IDS < <(docker ps -aq | xargs -r docker inspect --format '{{.Image}}' | sort -u)
+
+  # Only prune cfp-a-j-oker images; keep current + 1 distinct previous image (even on same-image redeploy).
+  local kept_prev="false"
+  if [[ -n "$prev_id" && "$prev_id" != "$current_id" ]]; then
+    kept_prev="true"
+  fi
+
+  while IFS= read -r img_id; do
+    [[ -n "$img_id" ]] || continue
+    [[ "$img_id" == "$current_id" ]] && continue
+    if [[ "$kept_prev" == "true" && "$img_id" == "$prev_id" ]]; then
+      continue
+    fi
+    local in_use="false"
+    for uid in "${USED_IDS[@]}"; do
+      if [[ "$img_id" == "$uid" ]]; then
+        in_use="true"
+        break
+      fi
+    done
+    [[ "$in_use" == "true" ]] && continue
+
+    # If redeploying the same image (prev_id == current_id), keep the newest other image as rollback fallback.
+    if [[ "$kept_prev" == "false" ]]; then
+      kept_prev="true"
+      continue
+    fi
+    docker rmi "$img_id" >/dev/null 2>&1 || true
+  done < <(docker images --no-trunc --format '{{.Repository}} {{.ID}}' | awk '$1 ~ /\/cfp-a-j-oker$/ {print $2}' | awk '!seen[$0]++')
+
+  df -h /
+  echo "FINALIZE_AJ_WEB_OK"
+}
+
+case "$ACTION" in
+  deploy) do_deploy ;;
+  finalize) do_finalize ;;
+  rollback) do_rollback ;;
+  *)
+    echo "Usage: $0 {deploy|finalize|rollback}" >&2
+    exit 2
+    ;;
+esac

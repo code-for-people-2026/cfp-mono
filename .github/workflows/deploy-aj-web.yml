@@ -5,11 +5,6 @@ on:
     tags:
       - 'aj-web-*'
   workflow_dispatch:
-    inputs:
-      ref:
-        description: Branch, tag, or commit SHA to build and deploy (defaults to current ref)
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -23,17 +18,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: Production
+    env:
+      ACR_REGISTRY: ${{ vars.AJ_ACR_REGISTRY || secrets.ALIYUN_ACR_REGISTRY }}
+      ACR_NAMESPACE: ${{ vars.AJ_ACR_NAMESPACE || secrets.ALIYUN_ACR_NAMESPACE }}
+      ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+      ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
+      ECS_HOST: ${{ secrets.ECS_HOST }}
+      ECS_USER: ${{ secrets.ECS_USER }}
+      ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+      ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
     steps:
+      - name: Enforce release ref policy
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != refs/tags/aj-web-* ]]; then
+            echo "Production deploy is restricted to main or aj-web-* release tags (got: $GITHUB_REF)" >&2
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
 
       - name: Resolve release metadata
         id: meta
-        env:
-          ACR_REGISTRY: ${{ vars.AJ_ACR_REGISTRY || 'crpi-owaje6hw9v3vjnut.cn-shenzhen.personal.cr.aliyuncs.com' }}
-          ACR_NAMESPACE: ${{ vars.AJ_ACR_NAMESPACE || 'cfp-website' }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
@@ -42,21 +49,12 @@ jobs:
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
           echo "release=aj-web-${day}-${short_sha}" >> "$GITHUB_OUTPUT"
-          echo "acr_registry=${ACR_REGISTRY}" >> "$GITHUB_OUTPUT"
-          echo "acr_namespace=${ACR_NAMESPACE}" >> "$GITHUB_OUTPUT"
 
       - name: Check required deploy configuration
-        env:
-          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
-          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
-          ECS_HOST: ${{ secrets.ECS_HOST }}
-          ECS_USER: ${{ secrets.ECS_USER }}
-          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
-          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           missing=()
-          for name in ACR_USERNAME ACR_PASSWORD ECS_HOST ECS_USER ECS_SSH_KEY ECS_SSH_KNOWN_HOSTS; do
+          for name in ACR_REGISTRY ACR_NAMESPACE ACR_USERNAME ACR_PASSWORD ECS_HOST ECS_USER ECS_SSH_KEY ECS_SSH_KNOWN_HOSTS; do
             [[ -n "${!name:-}" ]] || missing+=("$name")
           done
           if (( ${#missing[@]} > 0 )); then
@@ -77,10 +75,6 @@ jobs:
           sudo systemctl restart docker
 
       - name: Login to Alibaba Cloud ACR (fail fast before build)
-        env:
-          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
-          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
-          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
         run: |
           set -euo pipefail
           printf '%s' "$ACR_PASSWORD" | docker login --username "$ACR_USERNAME" --password-stdin "$ACR_REGISTRY"
@@ -113,74 +107,96 @@ jobs:
       - name: Build and push immutable a-j-oker image
         id: image
         env:
-          IMAGE_TAG: ${{ steps.meta.outputs.acr_registry }}/${{ steps.meta.outputs.acr_namespace }}/cfp-a-j-oker:${{ steps.meta.outputs.sha }}
+          REPO: ${{ env.ACR_REGISTRY }}/${{ env.ACR_NAMESPACE }}/cfp-a-j-oker
+          SHA_TAG: ${{ steps.meta.outputs.sha }}
           RELEASE_TAG: ${{ steps.meta.outputs.release }}
         run: |
           set -euo pipefail
+          image_sha="${REPO}:${SHA_TAG}"
+          image_release="${REPO}:${RELEASE_TAG}"
+
           docker build \
             --provenance=false \
             -f apps/a-j-oker/Dockerfile.web \
             --label cn.codeforpeople.service=a-j-oker \
             --label cn.codeforpeople.release="$RELEASE_TAG" \
             --label cn.codeforpeople.retention-runtime=v1 \
-            -t "$IMAGE_TAG" .
+            -t "$image_sha" \
+            -t "$image_release" .
 
-          docker images "$IMAGE_TAG" --format 'Built image: {{.Repository}}:{{.Tag}} ({{.Size}})'
+          docker images "$image_sha" --format 'Built image: {{.Repository}}:{{.Tag}} ({{.Size}})'
 
           push_log="$(mktemp)"
           trap 'rm -f "$push_log"' EXIT
-          docker push "$IMAGE_TAG" 2>&1 | tee "$push_log"
+          docker push "$image_sha" 2>&1 | tee "$push_log"
           digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64})( size: [0-9]+)?$/\1/p' "$push_log" | sort -u)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Failed to parse pushed digest" >&2; exit 1; }
-          echo "image_ref=${IMAGE_TAG}@${digest}" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy prebuilt image to ECS (pull-only, zero ECS build)
-        env:
-          ECS_HOST: ${{ secrets.ECS_HOST }}
-          ECS_USER: ${{ secrets.ECS_USER }}
-          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
-          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
-          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
-          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
-          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
-          AJ_WEB_IMAGE: ${{ steps.image.outputs.image_ref }}
-          AJ_WEB_RELEASE: ${{ steps.meta.outputs.release }}
+          # Push human-readable release tag (fast manifest-only push since layers already exist).
+          docker push "$image_release"
+          echo "image_ref=${image_sha}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare ECS SSH credentials
         run: |
           set -euo pipefail
-          remote="${ECS_USER}@${ECS_HOST}"
           install -d -m 700 ~/.ssh
           printf '%s\n' "$ECS_SSH_KEY" > ~/.ssh/cfp-ecs
           printf '%s\n' "$ECS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/cfp-ecs ~/.ssh/known_hosts
 
+      - name: Deploy prebuilt image to ECS (pull-only, zero ECS build)
+        id: rollout
+        env:
+          AJ_WEB_IMAGE: ${{ steps.image.outputs.image_ref }}
+          AJ_WEB_RELEASE: ${{ steps.meta.outputs.release }}
+        run: |
+          set -euo pipefail
+          remote="${ECS_USER}@${ECS_HOST}"
+
           scp -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes \
             apps/a-j-oker/deploy/deploy-aj-web.sh "${remote}:/opt/cfp-hello-agent/deploy-aj-web.sh"
 
+          printf -v q_user '%q' "$ACR_USERNAME"
+          printf -v q_reg '%q' "$ACR_REGISTRY"
+          printf -v q_img '%q' "$AJ_WEB_IMAGE"
+          printf -v q_rel '%q' "$AJ_WEB_RELEASE"
+
           printf '%s' "$ACR_PASSWORD" | ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "$remote" \
-            "docker login --username '${ACR_USERNAME}' --password-stdin '${ACR_REGISTRY}'"
+            "docker login --username ${q_user} --password-stdin ${q_reg}"
 
           ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "$remote" \
-            "chmod 700 /opt/cfp-hello-agent/deploy-aj-web.sh && AJ_WEB_IMAGE='${AJ_WEB_IMAGE}' AJ_WEB_RELEASE='${AJ_WEB_RELEASE}' bash /opt/cfp-hello-agent/deploy-aj-web.sh"
+            "chmod 700 /opt/cfp-hello-agent/deploy-aj-web.sh && AJ_WEB_IMAGE=${q_img} AJ_WEB_RELEASE=${q_rel} bash /opt/cfp-hello-agent/deploy-aj-web.sh deploy"
 
       - name: Smoke test https://aj.codeforpeople.cn
+        id: smoke
         run: |
           set -euo pipefail
           curl -fsS https://aj.codeforpeople.cn/api/ready | grep -q '"ok":true'
           curl -fsS https://aj.codeforpeople.cn/api/hello/config | grep -q '"serviceScope"'
-          curl -fsSI https://aj.codeforpeople.cn/chat/index.html | head -n 5
+          curl -fsSI https://aj.codeforpeople.cn/chat/index.html -o /dev/null -w 'chat_http=%{http_code}\n'
+
+      - name: Finalize ECS release (retire rollback & prune stale cfp-a-j-oker images)
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "${ECS_USER}@${ECS_HOST}" \
+            "bash /opt/cfp-hello-agent/deploy-aj-web.sh finalize"
           printf '### A-J-Oker Web Deploy\n\n- Release: `%s`\n- Image: `%s`\n- Endpoint: https://aj.codeforpeople.cn/\n' \
             "${{ steps.meta.outputs.release }}" "${{ steps.image.outputs.image_ref }}" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Rollback ECS release on external smoke failure
+        if: ${{ (failure() || cancelled()) && steps.rollout.outcome == 'success' && steps.smoke.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "${ECS_USER}@${ECS_HOST}" \
+            "bash /opt/cfp-hello-agent/deploy-aj-web.sh rollback"
+
       - name: Cleanup credentials
         if: always()
-        env:
-          ECS_HOST: ${{ secrets.ECS_HOST }}
-          ECS_USER: ${{ secrets.ECS_USER }}
-          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
         run: |
           docker logout "$ACR_REGISTRY" >/dev/null 2>&1 || true
-          if [[ -f ~/.ssh/cfp-ecs && -n "${ECS_HOST:-}" && -n "${ECS_USER:-}" ]]; then
+          if [[ -f ~/.ssh/cfp-ecs && -n "${ECS_HOST:-}" && -n "${ECS_USER:-}" && -n "${ACR_REGISTRY:-}" ]]; then
+            printf -v q_reg '%q' "$ACR_REGISTRY"
             ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "${ECS_USER}@${ECS_HOST}" \
-              "docker logout '${ACR_REGISTRY}' >/dev/null 2>&1 || true" || true
+              "docker logout ${q_reg} >/dev/null 2>&1 || true" || true
           fi
           rm -f ~/.ssh/cfp-ecs ~/.ssh/known_hosts
