@@ -146,6 +146,7 @@ jobs:
 
       - name: Deploy prebuilt image to ECS (pull-only, zero ECS build)
         id: rollout
+        timeout-minutes: 15
         env:
           AJ_WEB_IMAGE: ${{ steps.image.outputs.image_ref }}
           AJ_WEB_RELEASE: ${{ steps.meta.outputs.release }}
@@ -169,13 +170,17 @@ jobs:
 
       - name: Smoke test https://aj.codeforpeople.cn
         id: smoke
+        timeout-minutes: 5
         run: |
           set -euo pipefail
-          curl -fsS https://aj.codeforpeople.cn/api/ready | grep -q '"ok":true'
-          curl -fsS https://aj.codeforpeople.cn/api/hello/config | grep -q '"serviceScope"'
-          curl -fsSI https://aj.codeforpeople.cn/chat/index.html -o /dev/null -w 'chat_http=%{http_code}\n'
+          ready_body="$(curl -fsS --max-time 15 https://aj.codeforpeople.cn/api/ready)"
+          grep -q '"ok":true' <<< "$ready_body"
+          config_body="$(curl -fsS --max-time 15 https://aj.codeforpeople.cn/api/hello/config)"
+          grep -q '"serviceScope"' <<< "$config_body"
+          curl -fsSI --max-time 15 https://aj.codeforpeople.cn/chat/index.html -o /dev/null -w 'chat_http=%{http_code}\n'
 
       - name: Finalize ECS release (retire rollback & prune stale cfp-a-j-oker images)
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "${ECS_USER}@${ECS_HOST}" \
@@ -185,6 +190,7 @@ jobs:
 
       - name: Rollback ECS release on external smoke failure
         if: ${{ (failure() || cancelled()) && steps.rollout.outcome == 'success' && steps.smoke.outcome != 'success' }}
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "${ECS_USER}@${ECS_HOST}" \

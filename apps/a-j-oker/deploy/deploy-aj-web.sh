@@ -26,7 +26,7 @@ wait_ready() {
   local check_running="${2:-true}"
   local body=""
   for i in $(seq 1 "$max_attempts"); do
-    if body="$(curl -fsS "$HEALTH_URL" 2>/dev/null)"; then
+    if body="$(curl -fsS --max-time 5 "$HEALTH_URL" 2>/dev/null)"; then
       echo "Ready after ${i}s: ${body}"
       return 0
     fi
@@ -158,7 +158,7 @@ do_finalize() {
       kept_prev="true"
       continue
     fi
-    docker rmi "$img_id" >/dev/null 2>&1 || true
+    docker rmi -f "$img_id" >/dev/null 2>&1 || true
   done < <(docker images --no-trunc --format '{{.Repository}} {{.ID}}' | awk '$1 ~ /\/cfp-a-j-oker$/ {print $2}' | awk '!seen[$0]++')
 
   df -h /
