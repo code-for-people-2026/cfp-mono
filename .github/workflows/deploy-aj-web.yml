@@ -31,6 +31,9 @@ jobs:
 
       - name: Resolve release metadata
         id: meta
+        env:
+          ACR_REGISTRY: ${{ vars.AJ_ACR_REGISTRY || 'crpi-owaje6hw9v3vjnut.cn-shenzhen.personal.cr.aliyuncs.com' }}
+          ACR_NAMESPACE: ${{ vars.AJ_ACR_NAMESPACE || 'cfp-website' }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
@@ -39,13 +42,13 @@ jobs:
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
           echo "release=aj-web-${day}-${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "acr_registry=${ACR_REGISTRY}" >> "$GITHUB_OUTPUT"
+          echo "acr_namespace=${ACR_NAMESPACE}" >> "$GITHUB_OUTPUT"
 
-      - name: Check required Production secrets
+      - name: Check required deploy configuration
         env:
-          ALIYUN_ACR_REGISTRY: ${{ secrets.ALIYUN_ACR_REGISTRY }}
-          ALIYUN_ACR_NAMESPACE: ${{ secrets.ALIYUN_ACR_NAMESPACE }}
-          ALIYUN_ACR_USERNAME: ${{ secrets.ALIYUN_ACR_USERNAME }}
-          ALIYUN_ACR_PASSWORD: ${{ secrets.ALIYUN_ACR_PASSWORD }}
+          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
           ECS_HOST: ${{ secrets.ECS_HOST }}
           ECS_USER: ${{ secrets.ECS_USER }}
           ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
@@ -53,13 +56,22 @@ jobs:
         run: |
           set -euo pipefail
           missing=()
-          for name in ALIYUN_ACR_REGISTRY ALIYUN_ACR_NAMESPACE ALIYUN_ACR_USERNAME ALIYUN_ACR_PASSWORD ECS_HOST ECS_USER ECS_SSH_KEY ECS_SSH_KNOWN_HOSTS; do
+          for name in ACR_USERNAME ACR_PASSWORD ECS_HOST ECS_USER ECS_SSH_KEY ECS_SSH_KNOWN_HOSTS; do
             [[ -n "${!name:-}" ]] || missing+=("$name")
           done
           if (( ${#missing[@]} > 0 )); then
-            printf 'Missing Production environment secrets: %s\n' "${missing[*]}" >&2
+            printf 'Missing deploy config: %s\n' "${missing[*]}" >&2
             exit 1
           fi
+
+      - name: Login to Alibaba Cloud ACR (fail fast before build)
+        env:
+          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
+          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ACR_PASSWORD" | docker login --username "$ACR_USERNAME" --password-stdin "$ACR_REGISTRY"
 
       - name: Free runner disk space
         run: |
@@ -86,21 +98,15 @@ jobs:
           node apps/a-j-oker/scripts/sync-miniapp.mjs
           test -f apps/a-j-oker/public/chat/index.html
 
-      - name: Login to Alibaba Cloud ACR
-        uses: aliyun/acr-login@v1
-        with:
-          login-server: ${{ secrets.ALIYUN_ACR_REGISTRY }}
-          username: ${{ secrets.ALIYUN_ACR_USERNAME }}
-          password: ${{ secrets.ALIYUN_ACR_PASSWORD }}
-
       - name: Build and push immutable a-j-oker image
         id: image
         env:
-          IMAGE_TAG: ${{ secrets.ALIYUN_ACR_REGISTRY }}/${{ secrets.ALIYUN_ACR_NAMESPACE }}/cfp-a-j-oker:${{ steps.meta.outputs.sha }}
+          IMAGE_TAG: ${{ steps.meta.outputs.acr_registry }}/${{ steps.meta.outputs.acr_namespace }}/cfp-a-j-oker:${{ steps.meta.outputs.sha }}
           RELEASE_TAG: ${{ steps.meta.outputs.release }}
         run: |
           set -euo pipefail
           docker build \
+            --provenance=false \
             -f apps/a-j-oker/Dockerfile.preview \
             --label cn.codeforpeople.service=a-j-oker \
             --label cn.codeforpeople.release="$RELEASE_TAG" \
@@ -122,9 +128,9 @@ jobs:
           ECS_USER: ${{ secrets.ECS_USER }}
           ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
           ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
-          ACR_REGISTRY: ${{ secrets.ALIYUN_ACR_REGISTRY }}
-          ACR_USERNAME: ${{ secrets.ALIYUN_ACR_USERNAME }}
-          ACR_PASSWORD: ${{ secrets.ALIYUN_ACR_PASSWORD }}
+          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
+          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
           AJ_WEB_IMAGE: ${{ steps.image.outputs.image_ref }}
           AJ_WEB_RELEASE: ${{ steps.meta.outputs.release }}
         run: |
@@ -158,7 +164,7 @@ jobs:
         env:
           ECS_HOST: ${{ secrets.ECS_HOST }}
           ECS_USER: ${{ secrets.ECS_USER }}
-          ACR_REGISTRY: ${{ secrets.ALIYUN_ACR_REGISTRY }}
+          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
         run: |
           docker logout "$ACR_REGISTRY" >/dev/null 2>&1 || true
           if [[ -f ~/.ssh/cfp-ecs && -n "${ECS_HOST:-}" && -n "${ECS_USER:-}" ]]; then
