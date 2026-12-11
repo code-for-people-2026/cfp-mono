@@ -1,0 +1,186 @@
+name: Deploy A-J-Oker Web (ACR -> ECS)
+
+on:
+  push:
+    tags:
+      - 'aj-web-*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or commit SHA to build and deploy (defaults to current ref)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-aj-web
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: Production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          ACR_REGISTRY: ${{ vars.AJ_ACR_REGISTRY || 'crpi-owaje6hw9v3vjnut.cn-shenzhen.personal.cr.aliyuncs.com' }}
+          ACR_NAMESPACE: ${{ vars.AJ_ACR_NAMESPACE || 'cfp-website' }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          short_sha="$(git rev-parse --short=8 HEAD)"
+          day="$(date -u +%Y%m%d)"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "release=aj-web-${day}-${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "acr_registry=${ACR_REGISTRY}" >> "$GITHUB_OUTPUT"
+          echo "acr_namespace=${ACR_NAMESPACE}" >> "$GITHUB_OUTPUT"
+
+      - name: Check required deploy configuration
+        env:
+          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ACR_USERNAME ACR_PASSWORD ECS_HOST ECS_USER ECS_SSH_KEY ECS_SSH_KNOWN_HOSTS; do
+            [[ -n "${!name:-}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            printf 'Missing deploy config: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Tune Docker upload concurrency for cross-region ACR push
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/docker
+          if [[ -f /etc/docker/daemon.json ]]; then
+            sudo jq '. + {"max-concurrent-uploads": 2}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+            sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+          else
+            echo '{"max-concurrent-uploads": 2}' | sudo tee /etc/docker/daemon.json >/dev/null
+          fi
+          sudo systemctl restart docker
+
+      - name: Login to Alibaba Cloud ACR (fail fast before build)
+        env:
+          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
+          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ACR_PASSWORD" | docker login --username "$ACR_USERNAME" --password-stdin "$ACR_REGISTRY"
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/az 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.2.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+
+      - name: Build H5 bundle and sync to a-j-oker public/chat
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --filter @cfp/a-j-oker-miniapp...
+          pnpm --filter @cfp/a-j-oker-miniapp build:h5
+          node apps/a-j-oker/scripts/sync-miniapp.mjs
+          test -f apps/a-j-oker/public/chat/index.html
+
+      - name: Build and push immutable a-j-oker image
+        id: image
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.acr_registry }}/${{ steps.meta.outputs.acr_namespace }}/cfp-a-j-oker:${{ steps.meta.outputs.sha }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release }}
+        run: |
+          set -euo pipefail
+          docker build \
+            --provenance=false \
+            -f apps/a-j-oker/Dockerfile.web \
+            --label cn.codeforpeople.service=a-j-oker \
+            --label cn.codeforpeople.release="$RELEASE_TAG" \
+            --label cn.codeforpeople.retention-runtime=v1 \
+            -t "$IMAGE_TAG" .
+
+          docker images "$IMAGE_TAG" --format 'Built image: {{.Repository}}:{{.Tag}} ({{.Size}})'
+
+          push_log="$(mktemp)"
+          trap 'rm -f "$push_log"' EXIT
+          docker push "$IMAGE_TAG" 2>&1 | tee "$push_log"
+          digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64})( size: [0-9]+)?$/\1/p' "$push_log" | sort -u)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Failed to parse pushed digest" >&2; exit 1; }
+          echo "image_ref=${IMAGE_TAG}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy prebuilt image to ECS (pull-only, zero ECS build)
+        env:
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
+          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
+          ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
+          AJ_WEB_IMAGE: ${{ steps.image.outputs.image_ref }}
+          AJ_WEB_RELEASE: ${{ steps.meta.outputs.release }}
+        run: |
+          set -euo pipefail
+          remote="${ECS_USER}@${ECS_HOST}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$ECS_SSH_KEY" > ~/.ssh/cfp-ecs
+          printf '%s\n' "$ECS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/cfp-ecs ~/.ssh/known_hosts
+
+          scp -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes \
+            apps/a-j-oker/deploy/deploy-aj-web.sh "${remote}:/opt/cfp-hello-agent/deploy-aj-web.sh"
+
+          printf '%s' "$ACR_PASSWORD" | ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "$remote" \
+            "docker login --username '${ACR_USERNAME}' --password-stdin '${ACR_REGISTRY}'"
+
+          ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "$remote" \
+            "chmod 700 /opt/cfp-hello-agent/deploy-aj-web.sh && AJ_WEB_IMAGE='${AJ_WEB_IMAGE}' AJ_WEB_RELEASE='${AJ_WEB_RELEASE}' bash /opt/cfp-hello-agent/deploy-aj-web.sh"
+
+      - name: Smoke test https://aj.codeforpeople.cn
+        run: |
+          set -euo pipefail
+          curl -fsS https://aj.codeforpeople.cn/api/ready | grep -q '"ok":true'
+          curl -fsS https://aj.codeforpeople.cn/api/hello/config | grep -q '"serviceScope"'
+          curl -fsSI https://aj.codeforpeople.cn/chat/index.html | head -n 5
+          printf '### A-J-Oker Web Deploy\n\n- Release: `%s`\n- Image: `%s`\n- Endpoint: https://aj.codeforpeople.cn/\n' \
+            "${{ steps.meta.outputs.release }}" "${{ steps.image.outputs.image_ref }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup credentials
+        if: always()
+        env:
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          ACR_REGISTRY: ${{ steps.meta.outputs.acr_registry }}
+        run: |
+          docker logout "$ACR_REGISTRY" >/dev/null 2>&1 || true
+          if [[ -f ~/.ssh/cfp-ecs && -n "${ECS_HOST:-}" && -n "${ECS_USER:-}" ]]; then
+            ssh -i ~/.ssh/cfp-ecs -o StrictHostKeyChecking=yes "${ECS_USER}@${ECS_HOST}" \
+              "docker logout '${ACR_REGISTRY}' >/dev/null 2>&1 || true" || true
+          fi
+          rm -f ~/.ssh/cfp-ecs ~/.ssh/known_hosts
