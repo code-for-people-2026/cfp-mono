@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     environment: Production
     steps:
       - name: Checkout repository
@@ -63,6 +63,18 @@ jobs:
             printf 'Missing deploy config: %s\n' "${missing[*]}" >&2
             exit 1
           fi
+
+      - name: Tune Docker upload concurrency for cross-region ACR push
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/docker
+          if [[ -f /etc/docker/daemon.json ]]; then
+            sudo jq '. + {"max-concurrent-uploads": 2}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+            sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+          else
+            echo '{"max-concurrent-uploads": 2}' | sudo tee /etc/docker/daemon.json >/dev/null
+          fi
+          sudo systemctl restart docker
 
       - name: Login to Alibaba Cloud ACR (fail fast before build)
         env:
@@ -107,18 +119,18 @@ jobs:
           set -euo pipefail
           docker build \
             --provenance=false \
-            -f apps/a-j-oker/Dockerfile.preview \
+            -f apps/a-j-oker/Dockerfile.web \
             --label cn.codeforpeople.service=a-j-oker \
             --label cn.codeforpeople.release="$RELEASE_TAG" \
             --label cn.codeforpeople.retention-runtime=v1 \
             -t "$IMAGE_TAG" .
 
-          if ! push_output="$(docker push "$IMAGE_TAG" 2>&1)"; then
-            printf '%s\n' "$push_output" >&2
-            exit 1
-          fi
-          printf '%s\n' "$push_output"
-          digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64})( size: [0-9]+)?$/\1/p' <<< "$push_output" | sort -u)"
+          docker images "$IMAGE_TAG" --format 'Built image: {{.Repository}}:{{.Tag}} ({{.Size}})'
+
+          push_log="$(mktemp)"
+          trap 'rm -f "$push_log"' EXIT
+          docker push "$IMAGE_TAG" 2>&1 | tee "$push_log"
+          digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64})( size: [0-9]+)?$/\1/p' "$push_log" | sort -u)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Failed to parse pushed digest" >&2; exit 1; }
           echo "image_ref=${IMAGE_TAG}@${digest}" >> "$GITHUB_OUTPUT"
 
