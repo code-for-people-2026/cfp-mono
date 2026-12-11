@@ -19,10 +19,10 @@ jobs:
     timeout-minutes: 90
     environment: Production
     env:
-      ACR_REGISTRY: ${{ vars.AJ_ACR_REGISTRY || secrets.ALIYUN_ACR_REGISTRY }}
-      ACR_NAMESPACE: ${{ vars.AJ_ACR_NAMESPACE || secrets.ALIYUN_ACR_NAMESPACE }}
-      ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME || secrets.ALIYUN_ACR_USERNAME }}
-      ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD || secrets.ALIYUN_ACR_PASSWORD }}
+      ACR_REGISTRY: ${{ vars.AJ_ACR_REGISTRY }}
+      ACR_NAMESPACE: ${{ vars.AJ_ACR_NAMESPACE }}
+      ACR_USERNAME: ${{ vars.AJ_ACR_USERNAME }}
+      ACR_PASSWORD: ${{ secrets.AJ_ACR_PASSWORD }}
       ECS_HOST: ${{ secrets.ECS_HOST }}
       ECS_USER: ${{ secrets.ECS_USER }}
       ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
