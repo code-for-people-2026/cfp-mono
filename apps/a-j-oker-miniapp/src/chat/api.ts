@@ -196,7 +196,8 @@ async function request<T>(
     },
   });
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    if (response.statusCode === 401) throw new IdentityExpiredError();
+    if (response.statusCode === 401 && !path.startsWith("auth/"))
+      throw new IdentityExpiredError();
     throw errorFromEnvelope(response.data, "暂时连接不上，请稍后重试");
   }
   try {
