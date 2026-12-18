@@ -47,9 +47,12 @@ it("隐私首页只展示管理入口，授权和政策使用独立路由", asyn
   act(() => button("政策与协议").props.onClick());
   expect(platform.navigateTo).toHaveBeenLastCalledWith({ url: "/pages/privacy/policies/index" });
 });
-it("首次授权不预选，缺少基础选择不能保存", async () => {
+it("首次授权默认勾选基础服务、敏感信息不预选，取消基础选择不能保存", async () => {
   await mount(PrivacyAuthorization);
-  expect(renderer.root.findAllByType(Checkbox).every((item) => item.props.checked === false)).toBe(true);
+  const boxes = renderer.root.findAllByType(Checkbox);
+  expect(boxes.filter((item) => item.props.checked).map((item) => item.props.value)).toEqual(["core", "model"]);
+  expect(button("保存授权选择").props.disabled).toBeFalsy();
+  act(() => renderer.root.findByType(CheckboxGroup).props.onChange({ detail: { value: ["core"] } }));
   expect(button("保存授权选择").props.disabled).toBe(true);
   expect(api.updateConsent).not.toHaveBeenCalled();
 });
