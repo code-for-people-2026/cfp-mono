@@ -63,3 +63,34 @@ it("提醒确认绑定原通知编号，未确认不提前清除，也不会反�
   await act(async () => { vi.advanceTimersByTime(30_000); });
   expect(platform.showModal).toHaveBeenCalledTimes(1); expect(platform.navigateTo).not.toHaveBeenCalled();
 });
+it("窗口失焦或超过3分钟无交互时不发送心跳，恢复聚焦或交互后继续", async () => {
+  vi.useFakeTimers();
+  let focused = false;
+  const listeners = new Map<string, Set<() => void>>();
+  vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => focused });
+  vi.stubGlobal("window", {
+    addEventListener: (event: string, fn: () => void) => {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event)!.add(fn);
+    },
+    removeEventListener: (event: string, fn: () => void) => { listeners.get(event)?.delete(fn); },
+  });
+  await act(async () => { renderer = create(createElement(InteractionGuard, { enabled: true, revision: 0, onUnavailable: vi.fn() })); });
+  await act(async () => { vi.advanceTimersByTime(60_000); });
+  expect(api.interactionAction).not.toHaveBeenCalled();
+
+  focused = true;
+  await act(async () => { for (const fn of listeners.get("focus") ?? []) fn(); });
+  expect(api.interactionAction).toHaveBeenCalledTimes(1);
+
+  // 4 minutes without any user activity -> pauses after the 3-minute idle window.
+  await act(async () => { vi.advanceTimersByTime(240_000); });
+  const countWhenIdle = api.interactionAction.mock.calls.length;
+  await act(async () => { vi.advanceTimersByTime(120_000); });
+  expect(api.interactionAction).toHaveBeenCalledTimes(countWhenIdle);
+
+  // User interacts again -> heartbeat resumes on the next tick.
+  act(() => { for (const fn of listeners.get("keydown") ?? []) fn(); });
+  await act(async () => { vi.advanceTimersByTime(30_000); });
+  expect(api.interactionAction).toHaveBeenCalledTimes(countWhenIdle + 1);
+});
