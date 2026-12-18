@@ -9,6 +9,24 @@ import { avatarResponse, readProfile, PROFILE_BODY_LIMIT } from "../../../../pro
 import { AgeService } from "../../../../age/service";
 import { agePost } from "../../../../age/http";
 import { wechatLogin } from "../../../../age/wechat";
+import { getAccountBindings, unbindIdentityFromOwner } from "../../../../auth/accounts";
+import { webAuthConfiguration, webCookieHeader } from "../../../../auth/config";
+import { bindPhoneWithSms, loginWithSms, sendSmsVerification } from "../../../../auth/sms";
+import {
+  confirmDemoWechatQr,
+  createWechatQrChallenge,
+  exchangeWechatQr,
+  getWechatQrStatus,
+  handleWechatOaOAuthCallback,
+  startWechatOaOAuth,
+} from "../../../../auth/wechat-oa";
+import {
+  createRechargeOrder,
+  donateToPublicPool,
+  getBillingStatus,
+  getPublicPoolStatus,
+  redeemCreditCode,
+} from "../../../../billing/service";
 import { legalPage, privacyGet, privacyPost, recoveryResponse } from "../../../../privacy/http";
 import { privacyPolicy } from "../../../../privacy/policy";
 import { privacyService } from "../../../../privacy/service";
@@ -66,7 +84,9 @@ export async function GET(request: Request, context: Context) {
       return json(
         a2uiCatalog({ id: AJ_CATALOG_ID, title: AJ_CATALOG_TITLE }),
       );
-    if (path[0] === "config")
+    if (path[0] === "config") {
+      const payload = await cms();
+      const publicPool = await getPublicPoolStatus(payload).catch(() => undefined);
       return json({
         serviceScope: SERVICE_SCOPE,
         platformConfigured: Boolean(process.env.DEEPSEEK_API_KEY),
@@ -74,6 +94,8 @@ export async function GET(request: Request, context: Context) {
         model: process.env.HELLO_MODEL || DEFAULT_MODEL,
         origin: process.env.HELLO_ORIGIN || "http://127.0.0.1:3310",
         advertisement: adConfiguration(),
+        webAuth: webAuthConfiguration(),
+        ...(publicPool ? { publicPool } : {}),
         protocols: {
           agUi: "1.0",
           a2ui: A2UI_VERSION,
@@ -81,6 +103,37 @@ export async function GET(request: Request, context: Context) {
           presentationCatalogHeader: AJ_PRESENTATION_CATALOG_HEADER,
         },
       });
+    }
+    if (path[0] === "billing" && path[1] === "public-pool" && path.length === 2) {
+      const payload = await cms();
+      return json(await getPublicPoolStatus(payload));
+    }
+    if (path[0] === "auth" && path[1] === "wechat-oa" && path[2] === "start") {
+      const payload = await cms();
+      const url = new URL(request.url);
+      const mode = url.searchParams.get("mode") === "bind" ? "bind" : "login";
+      let currentOwner: Awaited<ReturnType<typeof authenticate>> | undefined;
+      if (mode === "bind") {
+        currentOwner = await authenticate(payload, request);
+      }
+      return await startWechatOaOAuth(payload, request, mode, currentOwner);
+    }
+    if (path[0] === "auth" && path[1] === "wechat-oa" && path[2] === "callback") {
+      const payload = await cms();
+      return await handleWechatOaOAuthCallback(payload, request);
+    }
+    if (path[0] === "auth" && path[1] === "wechat-qr" && path[2] === "status") {
+      const payload = await cms();
+      const ticket = new URL(request.url).searchParams.get("ticket") || "";
+      return json(await getWechatQrStatus(payload, request, ticket));
+    }
+    if (path[0] === "auth" && path[1] === "wechat-qr" && path[2] === "demo-confirm") {
+      const payload = await cms();
+      const url = new URL(request.url);
+      const ticket = url.searchParams.get("ticket") || "";
+      const user = url.searchParams.get("user") || "demo_wechat_user";
+      return json(await confirmDemoWechatQr(payload, ticket, user));
+    }
     const payload = await cms();
     const owner = await authenticate(payload, request);
     return await withAuthenticatedExecution(payload, request, owner, async (owner) => {
@@ -97,6 +150,12 @@ export async function GET(request: Request, context: Context) {
         await privacyService(payload, owner).requireExternalAccess();
       }
       await new AgeService(payload, owner).requireLogin();
+      if (path[0] === "auth" && path[1] === "bindings" && path.length === 2) {
+        return json(await getAccountBindings(payload, owner.id));
+      }
+      if (path[0] === "billing" && path[1] === "status" && path.length === 2) {
+        return json(await getBillingStatus(payload, owner.id));
+      }
       if (path[0] === "profile") {
         if (owner.auth === "bearer") throw new AppError(403, "请本人在小程序或网页中查看资料");
         if (path.length === 1) return json(await readProfile(payload, owner.id));
@@ -208,6 +267,50 @@ export async function POST(request: Request, context: Context) {
       rateLimitLogin(request, "wechat-login");
       return json(await wechatLogin(payload, request, await readJson(request, PROFILE_BODY_LIMIT)));
     }
+    if (path[0] === "auth" && path[1] === "sms" && path[2] === "send") {
+      checkOrigin(request);
+      const body = await readJson(request, 2048);
+      let currentOwner: Awaited<ReturnType<typeof authenticate>> | undefined;
+      try { currentOwner = await authenticate(payload, request); } catch { /* unauthenticated send for login */ }
+      return json(await sendSmsVerification(payload, request, body, currentOwner));
+    }
+    if (path[0] === "auth" && path[1] === "sms" && path[2] === "verify") {
+      checkOrigin(request);
+      const body = await readJson(request, PROFILE_BODY_LIMIT);
+      const { result, cookie } = await loginWithSms(payload, request, body);
+      const response = json(result);
+      response.headers.set("Set-Cookie", cookie);
+      return response;
+    }
+    if (path[0] === "auth" && path[1] === "wechat-qr" && path[2] === "create") {
+      checkOrigin(request);
+      const body = (await readJson(request, 2048).catch(() => ({}))) as { mode?: "login" | "bind" };
+      const mode = body?.mode === "bind" ? "bind" : "login";
+      let currentOwner: Awaited<ReturnType<typeof authenticate>> | undefined;
+      if (mode === "bind") currentOwner = await authenticate(payload, request);
+      const { result, cookie } = await createWechatQrChallenge(payload, request, mode, currentOwner);
+      const response = json(result);
+      response.headers.set("Set-Cookie", cookie);
+      return response;
+    }
+    if (path[0] === "auth" && path[1] === "wechat-qr" && path[2] === "exchange") {
+      checkOrigin(request);
+      const body = z
+        .object({
+          ticket: z.string().min(1).max(128),
+          noticeVersion: z.string().max(100).optional(),
+          nickname: z.string().trim().max(24).optional(),
+          avatarBase64: z.string().optional(),
+        })
+        .strict()
+        .parse(await readJson(request, PROFILE_BODY_LIMIT));
+      let currentOwner: Awaited<ReturnType<typeof authenticate>> | undefined;
+      try { currentOwner = await authenticate(payload, request); } catch { /* unauthenticated exchange */ }
+      const { result, cookie } = await exchangeWechatQr(payload, request, body.ticket, body, currentOwner);
+      const response = json(result);
+      if (cookie) response.headers.set("Set-Cookie", cookie);
+      return response;
+    }
     if (path[0] === "privacy-recover") return await recoveryResponse(payload, request);
     if (path[0] === "miniapp-identity") {
       if (request.headers.has("origin"))
@@ -228,13 +331,7 @@ export async function POST(request: Request, context: Context) {
       await reservePublicAdmission(payload, request, "identity");
       const credential = await mintCredential(payload, "cookie");
       const response = json({ owner: credential.owner });
-      const secure = (process.env.HELLO_ORIGIN || "").startsWith("https:")
-        ? "; Secure"
-        : "";
-      response.headers.set(
-        "Set-Cookie",
-        `${COOKIE}=${credential.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`,
-      );
+      response.headers.set("Set-Cookie", webCookieHeader(credential.token));
       return response;
     }
     const owner = await authenticate(payload, request);
@@ -278,6 +375,28 @@ export async function POST(request: Request, context: Context) {
       });
     }
     if (path[0] === "age") return await withAuthenticatedExecution(payload, request, owner, (current) => agePost(payload, current, path[1], request));
+    if (path[0] === "auth" && path[1] === "bind-phone" && path.length === 2) {
+      const body = await readJson(request, 2048);
+      return await withAuthenticatedExecution(payload, request, owner, async (current) => {
+        return json(await bindPhoneWithSms(payload, request, current, body));
+      });
+    }
+    if (path[0] === "auth" && path[1] === "unbind" && path.length === 2) {
+      const body = z.object({ target: z.enum(["phone", "wechat"]) }).strict().parse(await readJson(request, 1024));
+      return await withAuthenticatedExecution(payload, request, owner, async (current) => {
+        return json(await unbindIdentityFromOwner(payload, current.id, body.target));
+      });
+    }
+    if (path[0] === "billing" && path.length === 2) {
+      const body = await readJson(request, 4096);
+      return await withAuthenticatedExecution(payload, request, owner, async (current) => {
+        await new AgeService(payload, current).requireLogin();
+        if (path[1] === "donate") return json(await donateToPublicPool(payload, current.id, body));
+        if (path[1] === "orders") return json(await createRechargeOrder(payload, current.id, body));
+        if (path[1] === "redeem") return json(await redeemCreditCode(payload, current.id, body));
+        throw new AppError(404, "计费接口不存在");
+      });
+    }
     const body = await readJson(
       request,
       path[0] === "ag-ui" ? 64 * 1024 : undefined,
@@ -355,6 +474,15 @@ export async function POST(request: Request, context: Context) {
               z.string().uuid().parse(args.requestId),
               z.number().int().nonnegative().parse(args.revision),
               args.mode === "byok" ? args.apiKey : undefined,
+            ),
+          );
+        }
+        if (path[1] === "usage-compact") {
+          return json(
+            await memory.compactUsage(
+              args.sessionId,
+              z.string().uuid().parse(args.requestId),
+              z.number().int().nonnegative().parse(args.revision),
             ),
           );
         }

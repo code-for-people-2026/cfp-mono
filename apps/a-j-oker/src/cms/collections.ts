@@ -5,6 +5,8 @@ import { guardSafetyWrite } from "../operations/guards";
 import { sensitiveReadAudit } from "../operations/audit";
 import { guardSessionLease } from "./session-lease";
 import { ageCollections, guardAgeWrite } from "../age/collections";
+import { authCollections } from "../auth/collections";
+import { billingCollections } from "../billing/collections";
 import { privacyCollections, guardPrivacyWrite } from "../privacy/collections";
 import {
   APIError,
@@ -81,6 +83,8 @@ export const collections: CollectionConfig[] = [
   ...a2aCollections,
   ...privacyCollections,
   ...ageCollections,
+  ...authCollections,
+  ...billingCollections,
   {
     slug: "platform-model-quotas",
     admin: { hidden: true },
@@ -154,7 +158,7 @@ export const collections: CollectionConfig[] = [
       {
         name: "kind",
         type: "select",
-        options: ["cookie", "bearer", "miniapp"],
+        options: ["cookie", "bearer", "miniapp", "web"],
         required: true,
       },
       { name: "expiresAt", type: "date", required: true },

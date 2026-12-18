@@ -56,7 +56,16 @@ export const ageStatusSchema = z.object({
   assurance: z.literal("identity_details_match").nullable(),
   additionalVerification: z.enum(["not_requested", "required"]),
   notice: z.object({ version: z.string(), paragraphs: z.array(z.string()) }),
-  configuration: z.object({ wechat: z.boolean(), provider: z.boolean(), providerName: z.enum(["aliyun", "tencent"]).optional(), previewOnly: z.boolean().optional() }),
+  configuration: z.object({
+    wechat: z.boolean(),
+    wechatOa: z.boolean().optional(),
+    wechatOaDemo: z.boolean().optional(),
+    sms: z.boolean().optional(),
+    smsDemo: z.boolean().optional(),
+    provider: z.boolean(),
+    providerName: z.enum(["aliyun", "tencent"]).optional(),
+    previewOnly: z.boolean().optional(),
+  }),
   // Optional during rolling upgrades so older servers and clients remain compatible.
   review: ageReviewSchema.optional(),
   actions: ageActionsSchema.optional(),

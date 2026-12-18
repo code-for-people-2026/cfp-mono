@@ -7,6 +7,7 @@ import { workingDeadline } from "../operations/deadlines";
 import { finiteRetentionBasis, isAdministrator, isAppealReviewer, settings } from "../operations/policy";
 import { MANUAL_AGE_ASSURANCE, MANUAL_AGE_SOURCE, ageNotice } from "./policy";
 import { transaction } from "../operations/transaction";
+import { hasVerifiedAccount } from "../auth/accounts";
 import { inputSchema } from "../domain/contracts";
 
 const AGE_REVIEW_STAGE = "age_review";
@@ -251,8 +252,8 @@ export async function decideAgeReview(payload: Payload, user: TypedUser, row: Sa
   if (action === "restore_age_access") {
     const privacy = (await payload.find({ collection: "privacy-profiles", overrideAccess: true, req, limit: 1, where: { owner: { equals: row.owner } } })).docs[0];
     if (privacy && ["deleting", "deleted", "withdrawn"].includes(String(privacy.state))) throw new AppError(403, "此身份已停止处理数据，不能直接恢复年龄能力");
-    const identity = (await payload.find({ collection: "wechat-identities", overrideAccess: true, req, limit: 1, where: { owner: { equals: row.owner } } })).docs[0];
-    if (!identity) throw new AppError(409, "此年龄记录没有当前微信绑定，不能直接恢复年龄能力");
+    const hasIdentity = await hasVerifiedAccount(payload, row.owner, req);
+    if (!hasIdentity) throw new AppError(409, "此年龄记录没有当前登录绑定，不能直接恢复年龄能力");
     const now = new Date();
     await payload.update({ collection: "age-profiles", id: profile.id, overrideAccess: true, req, data: {
       state: "adult", additionalVerification: "not_requested", challenge: null, challengePurpose: null, challengeExpiresAt: null,

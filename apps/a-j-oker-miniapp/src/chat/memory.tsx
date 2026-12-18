@@ -37,13 +37,15 @@ export function MemoryMeter({
         ))}
       </View>
       <Text className="memory-action">
-        {memory?.recoveryMode === "preview"
-          ? "测试版免费整理记忆 ↗"
-          : percent === 0
-            ? "记忆满了 · 看广告回血"
-            : percent <= 25
-              ? "有点满了 · 整理一下 ↗"
-              : "看广告，整理记忆 ↗"}
+        {memory?.recoveryMode === "usage"
+          ? `压缩上下文（${memory.compactCredits ?? 5} 点）↗`
+          : memory?.recoveryMode === "preview"
+            ? "测试版免费整理记忆 ↗"
+            : percent === 0
+              ? "记忆满了 · 整理一下"
+              : percent <= 25
+                ? "有点满了 · 整理一下 ↗"
+                : "整理上下文记忆 ↗"}
       </Text>
     </Button>
   );
@@ -72,6 +74,7 @@ export function MemoryPanel(props: {
   const finishLock = useRef(false);
   const previewRequest = useRef<{ id: string; revision: number }>();
   const preview = props.memory?.recoveryMode === "preview";
+  const usageMode = props.memory?.recoveryMode === "usage";
   useEffect(() => {
     props.onBusy(phase !== "idle");
   }, [phase]);
@@ -106,13 +109,19 @@ export function MemoryPanel(props: {
         };
       const next = ad
         ? await api.compactMemory(props.sessionId, ad.rewardId, props.mode, key)
-        : await api.compactPreview(
-            props.sessionId,
-            previewRequest.current!.id,
-            previewRequest.current!.revision,
-            props.mode,
-            key,
-          );
+        : usageMode
+          ? await api.compactUsage(
+              props.sessionId,
+              previewRequest.current!.id,
+              previewRequest.current!.revision,
+            )
+          : await api.compactPreview(
+              props.sessionId,
+              previewRequest.current!.id,
+              previewRequest.current!.revision,
+              props.mode,
+              key,
+            );
       props.onChange(next);
       setTicket(undefined);
       previewRequest.current = undefined;
@@ -152,7 +161,7 @@ export function MemoryPanel(props: {
     setError("");
     setMessage("");
     try {
-      if (preview) return await compact();
+      if (preview || usageMode) return await compact();
       const ad = await api.startAd(props.sessionId);
       setTicket(ad);
       if (ad.completed) return await compact(ad);
@@ -172,7 +181,7 @@ export function MemoryPanel(props: {
   const active = phase !== "idle";
   const canRecover =
     !!props.memory?.canCompact &&
-    (preview || props.memory.advertisement.mode !== "disabled");
+    (preview || usageMode || props.memory.advertisement.mode !== "disabled");
   return (
     <View className="sheet-overlay memory-overlay">
       <View
@@ -259,15 +268,22 @@ export function MemoryPanel(props: {
               disabled={!canRecover || undefined}
               onClick={start}
             >
-              {preview
-                ? "测试版免费整理"
-                : props.memory?.rewardReady
-                  ? "重试整理，不用重看广告"
-                  : "看广告，整理一次记忆"}
+              {usageMode
+                ? `压缩上下文（消耗 ${props.memory?.compactCredits ?? 5} 额度点）`
+                : preview
+                  ? "测试版免费整理"
+                  : props.memory?.rewardReady
+                    ? "重试整理，不用重看广告"
+                    : "看广告，整理一次记忆"}
             </Button>
             {!props.memory?.canCompact && (
               <Text className="sheet-note">
                 再聊几句才需要整理；最近两轮始终保留原文。
+              </Text>
+            )}
+            {usageMode && (
+              <Text className="sheet-note">
+                按用量计费：免费用户每日最多压缩 {props.memory?.freeCompactionsLimitToday ?? 5} 次（今日已用 {props.memory?.freeCompactionsUsedToday ?? 0} 次），使用全站公共额度；付费用户使用个人额度，无每日次数限制。
               </Text>
             )}
             {preview && (

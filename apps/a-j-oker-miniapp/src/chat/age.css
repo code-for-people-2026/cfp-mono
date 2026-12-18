@@ -4,7 +4,7 @@
 .age-title{display:block;font-size:22px;font-weight:600;line-height:1.4;letter-spacing:.3px}
 .age-copy{display:block;margin:10px 0 24px;font-size:14px;line-height:1.7;color:#758076}
 .age-panel .age-close{position:absolute;top:5px;right:5px;width:40px;height:40px;line-height:40px;padding:0;font-size:25px;color:#879187}
-.age-panel .age-primary{display:block;width:100%;padding:12px 10px;border-radius:12px;background:#315743;color:#fffdf6;font-size:15px;font-weight:500;min-height:46px}
+.age-panel .age-primary{display:flex;align-items:center;justify-content:center;width:100%;padding:12px 10px;border-radius:12px;background:#315743;color:#fffdf6;font-size:15px;font-weight:500;min-height:46px;line-height:1.2}
 .age-panel .age-link{display:block;width:auto;min-height:36px;padding:8px 0;margin:9px auto 0;font-size:12px;color:#728677;text-decoration:underline;text-underline-offset:3px}
 .age-panel .age-disabled{opacity:.45}
 .age-hint{display:block;font-size:12px;line-height:1.5;color:#879187;margin-top:10px}
@@ -12,8 +12,14 @@
 .age-review-reply{padding:10px 12px;border-radius:10px;background:#f4f6ef}
 .age-date{box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:12px 14px;margin:0 0 16px;border:1px solid #dce3d6;border-radius:12px;background:#f8f8f0;text-align:left;color:#8b9388;font-size:15px}
 .age-date-selected{color:#23483b}.age-date-arrow{color:#879187;margin-left:10px}
-.age-input{box-sizing:border-box;height:46px;padding:10px 12px;border:1px solid #dce3d6;border-radius:10px;margin:12px 0;background:#fff;text-align:left;font-size:14px}
-.age-choice{display:flex;gap:7px;align-items:flex-start;text-align:left;font-size:12px;line-height:1.7;color:#68776a;margin:16px 0}
+.age-input{box-sizing:border-box;width:100%;height:46px;padding:10px 14px;border:1px solid #dce3d6;border-radius:10px;margin:0 0 10px;background:#fff;text-align:left;font-size:14px}
+.age-choice{display:flex;gap:10px;align-items:flex-start;text-align:left;font-size:12px;line-height:1.65;color:#68776a;margin:10px 0 16px;cursor:pointer}
+.h5-shell .age-choice > :first-child{display:flex;align-items:flex-start;gap:10px;width:100%;cursor:pointer}
+.h5-shell .age-choice taro-checkbox-core{display:inline-flex;align-items:center;flex-shrink:0;margin-top:2px}
+.h5-shell .age-choice .taro-checkbox_checked{width:16px;height:16px;font-size:16px;top:0;border-radius:4px;flex-shrink:0}
+.age-status-banner{display:block;padding:8px 12px;margin:0 0 14px;border-radius:10px;background:#f4efe6;color:#8a5d3b;font-size:12px;line-height:1.5;text-align:left}
+.age-footer-links{display:flex;align-items:center;justify-content:center;gap:20px;margin-top:12px}
+.age-footer-links .age-link{margin:0;min-height:30px;padding:4px 0}
 .age-error{display:block;white-space:pre-wrap;font-size:12px;line-height:1.6;color:#94614b;margin-top:12px;text-align:left}
 .age-details-panel{max-width:420px;padding:22px 24px;text-align:left}
 .age-details-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid #e2e6db}
@@ -35,3 +41,16 @@
 
 .age-avatar-option{position:relative;flex-shrink:0}
 .age-panel .age-avatar-reset{position:absolute;right:-6px;top:-5px;display:flex;align-items:center;justify-content:center;width:20px;height:20px;min-height:0;padding:0;border-radius:50%;background:#fffdf6;color:#647566;line-height:1;font-size:16px;border:1px solid #dce3d6}
+.web-auth-tabs{display:flex;gap:8px;padding:4px;margin:0 0 14px;border-radius:12px;background:#f0f3ea}
+.age-panel .web-auth-tab{display:flex;align-items:center;justify-content:center;flex:1;height:38px;min-height:38px;padding:0 10px;border-radius:9px;font-size:13px;line-height:38px;color:#5a6c5e}
+.age-panel .web-auth-tab.is-active{background:#fffdf6;color:#23483b;font-weight:600;box-shadow:0 1px 4px #102e2b14}
+.age-panel .web-auth-tab.is-unavailable{opacity:.45;cursor:not-allowed}
+.web-auth-box{display:flex;flex-direction:column;gap:10px;align-items:stretch}
+.web-auth-box .age-input{width:100%;margin:0}
+.web-qr-image{display:block;width:196px;height:196px;margin:6px auto;border-radius:12px;border:1px solid #dce3d6;background:#fff;overflow:hidden;text-align:left}
+.web-qr-image img,.web-qr-image .taro-img__mode-aspectfit{position:static;display:block;width:100%;height:100%;object-fit:contain;transform:none;left:auto;top:auto}
+.web-qr-demo{padding:14px;border-radius:12px;border:1px dashed #b9c9b8;background:#f5f8f1;display:flex;flex-direction:column;gap:8px}
+.web-qr-demo-title{font-size:13px;font-weight:600;color:#23483b}
+.web-sms-row{display:flex;gap:10px;align-items:stretch}
+.web-sms-code{flex:1;min-width:0;margin:0}
+.age-panel .web-sms-send{display:flex;align-items:center;justify-content:center;min-width:104px;height:46px;padding:0 14px;border-radius:10px;background:#e8efe5;color:#23483b;font-size:13px;font-weight:500;line-height:46px;white-space:nowrap;flex-shrink:0}

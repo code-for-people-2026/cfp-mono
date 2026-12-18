@@ -104,10 +104,15 @@ export class Repository {
     await this.get(collection, id);
     await this.payload.delete({ collection, id, ...this.options });
   }
-  async acquire(sessionId: number) {
+  async acquire(
+    sessionId: number,
+    acquireOptions: { singleActiveForOwner?: boolean } = {},
+  ) {
     await this.get("sessions", sessionId);
     const sessionKey = `${this.owner.id}:${sessionId}`;
+    const ownerActiveKey = `${this.owner.id}:active`;
     const options = this.options;
+    const nowIso = new Date().toISOString();
     // 过期锁用带条件删除，不能删掉另一轮新获取的锁。
     await this.payload.delete({
       collection: "session-locks",
@@ -115,11 +120,31 @@ export class Repository {
       where: {
         and: [
           { owner: { equals: this.owner.id } },
-          { sessionKey: { equals: sessionKey } },
-          { expiresAt: { less_than: new Date().toISOString() } },
+          {
+            sessionKey: {
+              in: acquireOptions.singleActiveForOwner
+                ? [sessionKey, ownerActiveKey]
+                : [sessionKey],
+            },
+          },
+          { expiresAt: { less_than: nowIso } },
         ],
       },
     });
+    let ownerLock: SessionLock | undefined;
+    if (acquireOptions.singleActiveForOwner) {
+      try {
+        ownerLock = await this.create("session-locks", {
+          sessionKey: ownerActiveKey,
+          expiresAt: new Date(Date.now() + SESSION_LEASE_MS).toISOString(),
+        });
+      } catch {
+        throw new AppError(
+          409,
+          "免费用户同一时间只能进行一个对话，请等待当前对话完成后再发送，或充值解锁多对话并发",
+        );
+      }
+    }
     let lock: SessionLock;
     try {
       lock = await this.create("session-locks", {
@@ -127,6 +152,18 @@ export class Repository {
         expiresAt: new Date(Date.now() + SESSION_LEASE_MS).toISOString(),
       });
     } catch {
+      if (ownerLock) {
+        await this.payload.delete({
+          collection: "session-locks",
+          ...options,
+          where: {
+            and: [
+              { id: { equals: ownerLock.id } },
+              { owner: { equals: this.owner.id } },
+            ],
+          },
+        }).catch(() => undefined);
+      }
       throw new AppError(
         409,
         "阿 J 先生正在回复，请稍后重试；若刚才意外中断，请三分钟后再试",
@@ -141,10 +178,19 @@ export class Repository {
           where: { and: [{ id: { equals: lock.id } }, { createdAt: { equals: lock.createdAt } }, { owner: { equals: this.owner.id } }, { expiresAt: { greater_than: new Date(now).toISOString() } }] },
           data: { expiresAt: new Date(expiresAt).toISOString() },
         });
+        if (ownerLock) {
+          await this.payload.update({ collection: "session-locks", ...options,
+            where: { and: [{ id: { equals: ownerLock.id } }, { owner: { equals: this.owner.id } }] },
+            data: { expiresAt: new Date(expiresAt).toISOString() },
+          }).catch(() => undefined);
+        }
         return result.docs.length === 1 && result.errors.length === 0;
       },
       release: async () => {
         await this.payload.delete({ collection: "session-locks", ...options, where: { and: [{ id: { equals: lock.id } }, { createdAt: { equals: lock.createdAt } }, { owner: { equals: this.owner.id } }] } });
+        if (ownerLock) {
+          await this.payload.delete({ collection: "session-locks", ...options, where: { and: [{ id: { equals: ownerLock.id } }, { owner: { equals: this.owner.id } }] } }).catch(() => undefined);
+        }
       },
     });
   }

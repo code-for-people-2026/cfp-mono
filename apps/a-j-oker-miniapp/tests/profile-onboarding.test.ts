@@ -99,17 +99,17 @@ it("误填生日被拦截后明确说明无法对话，并允许通过身份证�
   expect(button("age-primary").props.disabled).toBe(true);
 });
 
-it.each([ ["2016-01-01", "under14"], ["2010-01-01", "14to17"] ] as const)("首次误填生日 %s 后保存年龄段，重新打开仍可通过身份证更正", async (birthday, declaration) => {
+it("开启实名核验时直接显示核验页，点我未满18周岁后拦截并仍支持更正核验", async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-16T00:00:00Z"));
   const initial: AgeStatus = { ...status, loggedIn: true, configuration: { ...status.configuration, previewOnly: false, provider: true, providerName: "aliyun" } };
-  const declared: AgeStatus = { ...initial, declaration, state: declaration === "under14" ? "minor" : "unverified" };
+  const declared: AgeStatus = { ...initial, declaration: "under14", state: "minor" };
   const verified: AgeStatus = { ...declared, declaration: "adult", state: "adult", allowed: true, assurance: "identity_details_match" };
   api.beginAge.mockResolvedValueOnce({ status: declared }).mockResolvedValueOnce({ status: declared, challenge: "synthetic-correction" });
   api.submitAge.mockResolvedValue(verified);
   act(() => { renderer = create(createElement(AgeGate, { ...props, status: initial })); });
-  act(() => { renderer.root.findByType(Picker).props.onChange({ detail: { value: birthday } }); });
-  await act(async () => { button("age-primary").props.onClick(); });
-  expect(api.beginAge).toHaveBeenNthCalledWith(1, { declaration, noticeVersion: "test", consent: true });
+  const minorBtn = renderer.root.findAllByType("button").find((item) => JSON.stringify(item.children).includes("我未满 18 周岁"))!;
+  await act(async () => { minorBtn.props.onClick(); });
+  expect(api.beginAge).toHaveBeenNthCalledWith(1, { declaration: "under14", noticeVersion: "test", consent: true });
   expect(props.onChange).toHaveBeenCalledWith(declared);
   expect(JSON.stringify(renderer.toJSON())).toContain("暂时无法开始对话");
   expect(api.submitAge).not.toHaveBeenCalled();

@@ -30,11 +30,13 @@ describe("生日申报", () => {
   });
 });
 describe("逐步显示的小窗口", () => {
-  it("先登录再问生日，已有年龄申报时不重复询问", () => {
+  it("开启实名核验时直接进入核验步，无需重复询问生日；无实名通道或预览时询问生日", () => {
     expect(ageGateStep()).toBe("loading");
     expect(ageGateStep({ ...loggedIn, loggedIn: false })).toBe("login");
-    expect(ageGateStep(loggedIn)).toBe("birthday");
-    expect(ageGateStep({ ...loggedIn, declaration: "unknown" })).toBe("birthday");
+    expect(ageGateStep(loggedIn)).toBe("verify");
+    expect(ageGateStep({ ...loggedIn, declaration: "unknown" })).toBe("verify");
+    expect(ageGateStep({ ...loggedIn, configuration: { ...loggedIn.configuration, provider: false } })).toBe("birthday");
+    expect(ageGateStep({ ...loggedIn, configuration: { ...loggedIn.configuration, previewOnly: true } })).toBe("birthday");
     expect(ageGateStep({ ...loggedIn, declaration: "adult" })).toBe("verify");
   });
   it("生日只产生申报，成年申报不跳过真实核验", () => {

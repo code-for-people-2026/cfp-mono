@@ -2,17 +2,32 @@ import { useEffect, useRef } from "react";
 import Taro from "@tarojs/taro";
 import { interactionAction } from "./api";
 
-// Read-only screens do not count as chatting. Use the page lifecycle and browser
-// visibility; the server owns time, notices and acknowledgement across sessions.
+const HEARTBEAT_MS = 30_000;
+const IDLE_MS = 3 * 60_000;
+const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
+
+// Read-only screens do not count as chatting. Use the page lifecycle, browser
+// visibility, window focus and recent user activity; the server owns time,
+// notices and acknowledgement across sessions.
 export function InteractionGuard({ enabled, revision, onUnavailable }: { enabled: boolean; revision: number; onUnavailable: () => void }) {
   const unavailable = useRef(onUnavailable); unavailable.current = onUnavailable;
   const modal = useRef(false);
   const seen = useRef<string>();
+  const lastActivity = useRef(Date.now());
   useEffect(() => {
     if (!enabled) return;
     let stopped = false, pending = false;
+    lastActivity.current = Date.now();
+
+    function isPageActive() {
+      if (typeof document === "undefined") return true;
+      if (document.visibilityState === "hidden") return false;
+      if (typeof document.hasFocus === "function" && !document.hasFocus()) return false;
+      return Date.now() - lastActivity.current <= IDLE_MS;
+    }
+
     async function poll() {
-      if (stopped || pending || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      if (stopped || pending || !isPageActive()) return;
       pending = true;
       try {
         const s = await interactionAction("heartbeat");
@@ -29,9 +44,27 @@ export function InteractionGuard({ enabled, revision, onUnavailable }: { enabled
       } catch { if (!stopped) unavailable.current(); }
       finally { pending = false; }
     }
+
+    const markActive = () => { lastActivity.current = Date.now(); };
+    const onFocus = () => {
+      markActive();
+      void poll();
+    };
+    const hasWinListeners = typeof window !== "undefined" && typeof window.addEventListener === "function";
+    if (hasWinListeners) {
+      for (const evt of ACTIVITY_EVENTS) window.addEventListener(evt, markActive, { passive: true });
+      window.addEventListener("focus", onFocus);
+    }
     void poll();
-    const timer = setInterval(() => void poll(), 30_000);
-    return () => { stopped = true; clearInterval(timer); };
+    const timer = setInterval(() => void poll(), HEARTBEAT_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      if (hasWinListeners) {
+        for (const evt of ACTIVITY_EVENTS) window.removeEventListener(evt, markActive);
+        window.removeEventListener("focus", onFocus);
+      }
+    };
   }, [enabled, revision]);
   return null;
 }

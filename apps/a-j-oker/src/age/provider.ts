@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
-import { ageProvider, providerConfigured } from "./policy";
-import { verifyAliyunAge } from "./aliyun";
+import { ageProvider, localDemoAgeEnabled, realProviderConfigured } from "./policy";
+import { idAgeBand, verifyAliyunAge } from "./aliyun";
 
 export type AgeEvidence = {
   state: "adult" | "minor" | "unknown" | "failed" | "unavailable" | "needs_review";
@@ -42,7 +42,7 @@ export function tencentRequest(input: { name: string; idCard: string }, secretId
   } };
 }
 export const verifyTencentAge: AgeVerifier = async (input) => {
-  if (ageProvider() !== "tencent" || !providerConfigured()) return { state: "unavailable" };
+  if (ageProvider() !== "tencent" || !realProviderConfigured()) return { state: "unavailable" };
   try {
     const signed = tencentRequest(input, process.env.HELLO_AGE_SECRET_ID!, process.env.HELLO_AGE_SECRET_KEY!, Date.now());
     const response = await fetch("https://faceid.tencentcloudapi.com/", { method: "POST", ...signed, signal: AbortSignal.timeout(12_000), redirect: "error" });
@@ -53,4 +53,13 @@ export const verifyTencentAge: AgeVerifier = async (input) => {
     return { state: "unavailable" };
   }
 };
-export const verifyAge: AgeVerifier = (input) => ageProvider() === "aliyun" ? verifyAliyunAge(input) : verifyTencentAge(input);
+export const verifyAge: AgeVerifier = async (input) => {
+  if (localDemoAgeEnabled()) {
+    const normalized = input.idCard.trim().toUpperCase();
+    const ageBand = idAgeBand(normalized);
+    const reference = `local-demo-${Date.now()}`;
+    if (!ageBand) return { state: "failed", reference };
+    return { state: ageBand === "adult" ? "adult" : "minor", ageBand, reference };
+  }
+  return ageProvider() === "aliyun" ? verifyAliyunAge(input) : verifyTencentAge(input);
+};

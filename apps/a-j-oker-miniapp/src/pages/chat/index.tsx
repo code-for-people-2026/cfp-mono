@@ -104,8 +104,8 @@ function Button(props: ButtonProps) {
   );
 }
 const suggestions = [
-  "窗台上的小番茄红了",
-  "明天要开始一份新工作",
+  "窗台上的小番茄红了，想和你分享这份小开心",
+  "明天要开始一份新工作，有点紧张",
   "最近有些累，想慢一点",
 ];
 
@@ -137,7 +137,11 @@ export default function Chat() {
   const [history, setHistory] = useState<Turn[]>([]);
   const [images, setImages] = useState<Record<number, string | null>>({});
   const [text, setText] = useState("");
-  const [inputMode, setInputMode] = useState<"voice" | "keyboard">("voice");
+  const [inputMode, setInputMode] = useState<"voice" | "keyboard">(() =>
+    h5 && typeof window !== "undefined" && window.innerWidth >= 900
+      ? "keyboard"
+      : "voice",
+  );
   const [composerKeyboardActive, setComposerKeyboardActive] = useState(false);
   const [composerKeyboardHeight, setComposerKeyboardHeight] = useState(0);
   const [composerFloating, setComposerFloating] = useState(false);
@@ -605,7 +609,15 @@ export default function Chat() {
   useEffect(() => {
     const changed = (change: PrivacyChange) => {
       privacyDirty.current = true;
-      if (change.status) setPrivacy(change.status);
+      if (change.status) {
+        setPrivacy(change.status);
+        if (consentCurrent(change.status)) {
+          setAge((currentAge) => {
+            if (currentAge?.allowed) setAgeOpen(false);
+            return currentAge;
+          });
+        }
+      }
       if (change.clearIdentity) clearIdentityView();
     };
     Taro.eventCenter.on(privacyChangedEvent, changed);
@@ -964,6 +976,18 @@ export default function Chat() {
     });
   }
 
+  async function openBilling() {
+    if (busy || uploading || memoryBusy || sendLock.current || settingsNavigation.current) return;
+    settingsNavigation.current = true;
+    setNavigationOpen(false);
+    try {
+      await Taro.navigateTo({ url: "/pages/billing/index" });
+    } catch (value) {
+      problem(value);
+    } finally {
+      settingsNavigation.current = false;
+    }
+  }
   async function openSettings() {
     if (busy || uploading || memoryBusy || sendLock.current || settingsNavigation.current) return;
     settingsNavigation.current = true;
@@ -995,6 +1019,7 @@ export default function Chat() {
           settingsDisabled={busy || uploading || memoryBusy}
           memoryFull={memory?.level === "empty"}
           memory={memory}
+          publicPool={settings?.publicPool}
           onOpen={() => setNavigationOpen(true)}
           onClose={() => setNavigationOpen(false)}
           onNew={startConversation}
@@ -1003,6 +1028,7 @@ export default function Chat() {
             setNavigationOpen(false);
             setMemoryOpen(true);
           }}
+          onBilling={openBilling}
           onSettings={openSettings}
         />
         <View className="conversation">

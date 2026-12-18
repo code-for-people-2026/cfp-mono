@@ -72,11 +72,14 @@ export function PrivacyAuthorization() {
   const [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   const inFlight = useRef(false);
   useEffect(() => {
-    // Only display previously granted, still-current scopes. New consent is never preselected.
-    if (!consentCurrent(status) || !status?.consent) { setChecked([]); return; }
+    // 基础服务默认展示已选状态以便一键确认；敏感信息处理保持可选且不预选（遵循单独同意）。
+    if (!consentCurrent(status) || !status?.consent) {
+      setChecked(forImageUpload ? [] : ["core", "model"]);
+      return;
+    }
     const saved = status.consent;
     setChecked((["core", "model", "sensitive"] as const).filter((key) => saved[key]));
-  }, [status]);
+  }, [status, forImageUpload]);
   const choices = [
     { key: "core", title: "对话存储", tag: "基础服务", description: "我已阅读隐私政策、服务协议与第三方说明，同意保存对话以提供服务。" },
     { key: "model", title: "模型生成与安全审核", tag: "基础服务", description: "我同意将必要输入、历史、摘要与作品发送 DeepSeek 生成及文本安全审核；绘图描述交由阿里云万相生成图片，图片由已告知的审核服务进行安全审核。" },
@@ -92,7 +95,7 @@ export function PrivacyAuthorization() {
       await api.establishIdentity();
       const next = await api.updateConsent({ version: policy.version, core: true, model: true, sensitive: checked.includes("sensitive"), external: false });
       setStatus(next); notifyPrivacyChange({ status: next }); setMessage("授权已保存。");
-      if (forImageUpload && consentCurrent(next) && next.consent?.sensitive) leavePage();
+      if (consentCurrent(next) && (!forImageUpload || next.consent?.sensitive)) leavePage();
     } catch (value) { setMessage(value instanceof Error ? value.message : "保存未完成，请重试"); }
     finally { inFlight.current = false; setBusy(false); }
   }
@@ -101,7 +104,7 @@ export function PrivacyAuthorization() {
       <Text className="page-heading">上传图片需要你的同意</Text>
       <Text className="page-copy">图片可能含有人脸等敏感信息。请开启下方「敏感信息处理」，保存后即可上传。</Text>
       {status?.consent && !consentCurrent(status) && <Text className="page-caption">说明已更新，请一并确认其余授权选择。</Text>}
-    </View> : <Text className="page-intro">按需选择权限，随时可以调整。首次授权不预选。</Text>}
+    </View> : <Text className="page-intro">以下为基础服务所需授权，点击下方按钮即可确认并开始使用；敏感信息处理为可选项，随时可以调整。</Text>}
     <LoadState loading={loading} error={error} retry={refresh} />
     {message && <Text className="page-result">{message}</Text>}
     <PageButton className="page-link privacy-policy-link" onClick={() => void openPrivacy("policies")}>阅读隐私政策、服务协议与第三方说明 ›</PageButton>
