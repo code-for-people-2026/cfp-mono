@@ -1,6 +1,6 @@
 .privacy-policy-link { display: block; margin: -7px 0 15px; }
 .privacy-choice { display: flex; align-items: flex-start; gap: 10px; padding: 19px 15px; cursor: pointer; }
-.h5-shell .privacy-choice > label { display: flex; align-items: flex-start; gap: 10px; width: 100%; cursor: pointer; }
+.h5-shell .privacy-choice > :first-child { display: flex; align-items: flex-start; gap: 10px; width: 100%; cursor: pointer; }
 .h5-shell .privacy-choice taro-checkbox-core { display: inline-flex; align-items: center; flex-shrink: 0; margin-top: 3px; }
 .h5-shell .privacy-choice .taro-checkbox_checked { width: 16px; height: 16px; font-size: 16px; top: 0; border-radius: 4px; flex-shrink: 0; }
 .privacy-choice + .privacy-choice { border-top: 1px solid #eef1ee; }
