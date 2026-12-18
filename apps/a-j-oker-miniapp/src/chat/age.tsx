@@ -93,41 +93,66 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
     }
   }, [native, inWechat, step, webMethod, wechatOaAvailable, qr, qrStatus]);
 
+  const mountedRef = useRef(true);
+  const exchangingTicketRef = useRef<string | null>(null);
+  const onLoginRef = useRef(onLogin);
+  onLoginRef.current = onLogin;
+  const noticeVersionRef = useRef(status?.notice.version);
+  noticeVersionRef.current = status?.notice.version;
+  const nicknameRef = useRef(nickname);
+  nicknameRef.current = nickname;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (native || inWechat || step !== "login" || webMethod !== "wechat" || !qr || qrStatus !== "pending") return;
-    let active = true;
+    let polling = true;
+    const ticket = qr.ticket;
     const timer = setInterval(() => {
-      void api.getWechatQrStatus(qr.ticket).then(async (res) => {
-        if (!active) return;
+      void api.getWechatQrStatus(ticket).then(async (res) => {
+        if (!polling || !mountedRef.current) return;
         if (res.status === "expired" || res.status === "consumed") {
           setQrStatus("expired");
           return;
         }
         if (res.status === "confirmed") {
+          if (exchangingTicketRef.current === ticket) return;
+          exchangingTicketRef.current = ticket;
+          polling = false;
+          clearInterval(timer);
           setQrStatus("confirmed");
           try {
             await api.exchangeWechatQr({
-              ticket: qr.ticket,
-              noticeVersion: status?.notice.version,
-              nickname: nickname.trim() || undefined,
+              ticket,
+              noticeVersion: noticeVersionRef.current,
+              nickname: nicknameRef.current.trim() || undefined,
             });
-            if (!active) return;
+            if (!mountedRef.current) return;
             setQr(null);
             setQrStatus("idle");
-            await onLogin();
+            await onLoginRef.current();
           } catch (error) {
-            if (!active) return;
+            if (!mountedRef.current) return;
             setQrStatus("expired");
             setMessage(error instanceof Error ? error.message : "扫码登录未完成，请刷新二维码重试");
+          } finally {
+            if (exchangingTicketRef.current === ticket) {
+              exchangingTicketRef.current = null;
+            }
           }
         }
       }).catch(() => undefined);
     }, qr.pollIntervalMs || 2000);
     return () => {
-      active = false;
+      polling = false;
       clearInterval(timer);
     };
-  }, [native, inWechat, step, webMethod, qr, qrStatus, status?.notice.version, nickname]);
+  }, [native, inWechat, step, webMethod, qr, qrStatus]);
 
   async function sendSms() {
     if (!/^1[3-9]\d{9}$/.test(phone.trim())) {

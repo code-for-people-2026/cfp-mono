@@ -8,11 +8,13 @@ import { projectRetryLineage } from "@cfp/a-j-oker-contracts";
 import { SUMMARY_PROMPT_VERSION } from "../agent/summary-instruction";
 import { summarizeContext, type Summarizer } from "../agent/summarize";
 import { AppError } from "./contracts";
-import { reservePlatformCalls } from "../cms/platform-quota";
+import { assertPlatformCallsEnabled, reservePlatformCalls } from "../cms/platform-quota";
 import { CREDIT_PRICING, FREE_LIMITS } from "../billing/config";
 import {
   getFreeCompactionsUsedToday,
   reserveUsageCredits,
+  settleUsageCredits,
+  type CreditReservation,
 } from "../billing/service";
 import {
   memorySchema,
@@ -297,14 +299,35 @@ export class ContextService {
           409,
           "较早记录超过本版单次整理上限，原记录与整理资格保留，请联系开发者处理",
         );
+      let compactReservation: CreditReservation | undefined;
       if (!apiKey) {
+        assertPlatformCallsEnabled();
         if (access.kind === "usage") {
-          await reserveUsageCredits(this.repo.payload, this.repo.owner.id, {
-            kind: "usage_compact",
-            credits: CREDIT_PRICING.compact,
-            reference: `compact:${access.id}`,
-            note: `会话 #${sessionId} 上下文压缩`,
-          });
+          compactReservation = await reserveUsageCredits(
+            this.repo.payload,
+            this.repo.owner.id,
+            {
+              kind: "usage_compact",
+              credits: CREDIT_PRICING.compact,
+              reference: `compact:${access.id}`,
+              note: `会话 #${sessionId} 上下文压缩`,
+            },
+          );
+          if (compactReservation.source === "public_pool") {
+            try {
+              await reservePlatformCalls(this.repo.payload, 1);
+            } catch (error) {
+              await settleUsageCredits(
+                this.repo.payload,
+                this.repo.owner.id,
+                compactReservation,
+                0,
+                `compact:${access.id}`,
+                `会话 #${sessionId} 上下文压缩未执行退回`,
+              ).catch(() => undefined);
+              throw error;
+            }
+          }
         } else {
           await reservePlatformCalls(this.repo.payload, 1);
         }
@@ -319,6 +342,16 @@ export class ContextService {
           }),
         }).summary;
       } catch {
+        if (compactReservation) {
+          await settleUsageCredits(
+            this.repo.payload,
+            this.repo.owner.id,
+            compactReservation,
+            0,
+            `compact:${access.id}`,
+            `会话 #${sessionId} 上下文压缩失败退回`,
+          ).catch(() => undefined);
+        }
         throw new AppError(
           502,
           access.kind === "preview"
@@ -328,11 +361,22 @@ export class ContextService {
       }
       const beforeTokens = memoryTokens(memory.summary, turns);
       const afterTokens = memoryTokens(summary, turns.slice(-RECENT_TURNS));
-      if (afterTokens >= beforeTokens)
+      if (afterTokens >= beforeTokens) {
+        if (compactReservation) {
+          await settleUsageCredits(
+            this.repo.payload,
+            this.repo.owner.id,
+            compactReservation,
+            0,
+            `compact:${access.id}`,
+            `会话 #${sessionId} 上下文压缩未生效退回`,
+          ).catch(() => undefined);
+        }
         throw new AppError(
           502,
           "摘要没有节省记忆空间，未替换原上下文，可直接重试",
         );
+      }
       await this.save(sessionId, {
         revision: memory.revision + 1,
         summary,

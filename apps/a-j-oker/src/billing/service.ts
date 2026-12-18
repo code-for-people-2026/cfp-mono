@@ -423,12 +423,22 @@ export async function settleUsageCredits(
       return;
     }
 
+    const currentBalance = Number(ensureCreditAccount(db, owner).balance);
     if (diff > 0) {
       db.prepare(`
         UPDATE public_credit_pools
         SET used_credits = MAX(0, used_credits - ?), updated_at = ?
         WHERE day = ?
       `).run(diff, now, reservation.day);
+      insertLedger(db, {
+        owner,
+        kind: "refund",
+        source: "public_pool",
+        delta: diff,
+        balanceAfter: currentBalance,
+        reference,
+        note: note || "按实际用量退回公共池预扣",
+      });
     } else {
       const extra = -diff;
       db.prepare(`
@@ -436,6 +446,15 @@ export async function settleUsageCredits(
         SET used_credits = MIN(base_credits + donated_credits, used_credits + ?), updated_at = ?
         WHERE day = ?
       `).run(extra, now, reservation.day);
+      insertLedger(db, {
+        owner,
+        kind: "usage_chat",
+        source: "public_pool",
+        delta: -extra,
+        balanceAfter: currentBalance,
+        reference,
+        note: note || "按实际用量补扣公共池",
+      });
     }
   });
 }

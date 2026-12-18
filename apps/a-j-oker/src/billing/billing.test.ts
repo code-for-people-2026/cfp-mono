@@ -211,5 +211,21 @@ describe("billing pricing, public pool, redemption, donation & free limits", () 
     expect(afterDonate.publicPool.donatedCredits).toBe(50);
     expect(afterDonate.publicPool.totalCredits).toBe(100);
     expect(afterDonate.publicPool.remainingCredits).toBe(100);
+
+    // Public pool reserve 10, settle to 2 -> net pool usage 2 and refund ledger recorded
+    const freeOwner = "user-free-refund";
+    const poolReservation = await reserveUsageCredits(payload, freeOwner, {
+      kind: "usage_chat",
+      credits: 10,
+      minPersonalCredits: 2,
+      reference: "turn:pool-1",
+    });
+    expect(poolReservation.source).toBe("public_pool");
+    await settleUsageCredits(payload, freeOwner, poolReservation, 2, "turn:pool-1");
+
+    const freeStatus = await getBillingStatus(payload, freeOwner);
+    expect(freeStatus.publicPool.usedCredits).toBe(2);
+    expect(freeStatus.recentLedger.some((row) => row.source === "public_pool" && row.delta === -10)).toBe(true);
+    expect(freeStatus.recentLedger.some((row) => row.source === "public_pool" && row.delta === 8 && row.kind === "refund")).toBe(true);
   });
 });

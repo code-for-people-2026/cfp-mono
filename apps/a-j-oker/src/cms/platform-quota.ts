@@ -13,6 +13,15 @@ function dailyCallLimit() {
   return limit;
 }
 
+export function assertPlatformCallsEnabled() {
+  if (dailyCallLimit() === 0) {
+    throw new AppError(
+      429,
+      "平台模型服务当前已暂停，请稍后再试，或在设置中使用自己的密钥或外部 Agent",
+    );
+  }
+}
+
 export async function checkPlatformQuota(payload: Payload) {
   dailyCallLimit();
   // A read-only probe also works before the first reservation. Exhausted or

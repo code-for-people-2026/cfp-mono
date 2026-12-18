@@ -99,6 +99,17 @@ async function persistProfile(
 }
 export async function saveLoginProfile(payload: Payload, row: WechatIdentity | Account, input: z.output<typeof loginProfileSchema>, factory = configuredImageStore, assertLease: () => Promise<void> = async () => {}) {
   const collection = "key" in row ? "wechat-identities" : "accounts";
+  if (collection === "wechat-identities" && payload.collections?.accounts) {
+    try {
+      const account = (await payload.find({ collection: "accounts", overrideAccess: true, limit: 1, where: { owner: { equals: row.owner } } })).docs[0];
+      if (account) {
+        await persistProfile(payload, "accounts", account, input, factory, assertLease);
+        return;
+      }
+    } catch (error) {
+      if (!isMissingTableError(error)) throw error;
+    }
+  }
   await persistProfile(payload, collection, row, input, factory, assertLease);
 }
 export async function saveAccountProfile(payload: Payload, row: Account, input: z.output<typeof loginProfileSchema>, factory = configuredImageStore, assertLease: () => Promise<void> = async () => {}) {

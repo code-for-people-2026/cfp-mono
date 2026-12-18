@@ -7,7 +7,7 @@ import type {
 } from "@cfp/a-j-oker-contracts";
 import { AppError, type Owner } from "../domain/contracts";
 import { ageNotice } from "../age/policy";
-import { mintCredential } from "../server/auth";
+import { authenticate, mintCredential } from "../server/auth";
 import { rateLimitLogin } from "../server/login-limits";
 import { bindIdentityToOwner, resolveOrCreateAccount } from "./accounts";
 import {
@@ -344,6 +344,17 @@ export async function exchangeWechatQr(
       : {};
   if (!data.openid) throw new AppError(409, "微信身份信息缺失，请重新扫码");
 
+  if (data.mode === "bind") {
+    if (
+      !currentOwner ||
+      currentOwner.auth !== "web" ||
+      !row.owner ||
+      currentOwner.id !== row.owner
+    ) {
+      throw new AppError(403, "绑定身份不匹配或登录已变化，请重新发起绑定");
+    }
+  }
+
   await payload.update({
     collection: "auth-challenges",
     id: row.id,
@@ -355,10 +366,7 @@ export async function exchangeWechatQr(
   const subjectKey = `${appId}:${data.openid}`;
 
   if (data.mode === "bind") {
-    const targetOwner = currentOwner?.id || row.owner;
-    if (!targetOwner || currentOwner?.id !== targetOwner) {
-      throw new AppError(403, "绑定身份不匹配，请重新登录后再绑定");
-    }
+    const targetOwner = currentOwner!.id;
     await bindIdentityToOwner(payload, targetOwner, {
       provider: "wechat_oa",
       subjectKey,
@@ -492,17 +500,32 @@ export async function handleWechatOaOAuthCallback(
       headers: { Location: "/chat/index.html?authError=oauth_expired" },
     });
   }
+  const statePayload =
+    row.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
+      ? (row.payload as { mode?: "login" | "bind" })
+      : {};
+
+  if (statePayload.mode === "bind") {
+    let activeOwner: Owner | undefined;
+    try {
+      activeOwner = await authenticate(payload, request);
+    } catch {
+      activeOwner = undefined;
+    }
+    if (!activeOwner || activeOwner.auth !== "web" || !row.owner || activeOwner.id !== row.owner) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "/chat/index.html?authError=bind_session_mismatch" },
+      });
+    }
+  }
+
   await payload.update({
     collection: "auth-challenges",
     id: row.id,
     overrideAccess: true,
     data: { status: "consumed" },
   });
-
-  const statePayload =
-    row.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
-      ? (row.payload as { mode?: "login" | "bind" })
-      : {};
 
   let openid: string;
   let unionid: string | undefined;

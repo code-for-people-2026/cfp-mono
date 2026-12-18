@@ -184,6 +184,7 @@ async function consumeSmsChallenge(
   purpose: "login" | "bind",
   phone: string,
   code: string,
+  expectedOwner?: string,
 ) {
   const phoneHash = authHmac(payload.secret, "sms-phone", phone);
   const challengeKey = `sms:${purpose}:${phoneHash}`;
@@ -203,6 +204,9 @@ async function consumeSmsChallenge(
     Date.parse(row.expiresAt) <= Date.now()
   ) {
     throw new AppError(401, "验证码无效或已过期，请重新获取");
+  }
+  if (purpose === "bind" && (!expectedOwner || row.owner !== expectedOwner)) {
+    throw new AppError(403, "绑定身份不匹配或登录已变化，请重新获取验证码");
   }
   const attempts = Number(row.attempts || 0);
   if (attempts >= SMS_MAX_ATTEMPTS) {
@@ -297,7 +301,7 @@ export async function bindPhoneWithSms(
   }
   rateLimitLogin(request, "sms-bind");
   const input = smsVerifySchema.parse(body);
-  await consumeSmsChallenge(payload, "bind", input.phone, input.code);
+  await consumeSmsChallenge(payload, "bind", input.phone, input.code, owner.id);
   return bindIdentityToOwner(payload, owner.id, {
     provider: "phone",
     subjectKey: input.phone,
