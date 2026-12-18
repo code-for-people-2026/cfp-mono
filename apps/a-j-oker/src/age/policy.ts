@@ -22,7 +22,15 @@ export function ageNotice() {
   return { version: `age-v1.${createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex").slice(0, 16)}`, paragraphs };
 }
 export function wechatConfigured() { return !!(process.env.HELLO_WECHAT_APP_ID && process.env.HELLO_WECHAT_APP_SECRET); }
-export function providerConfigured() {
+export function realProviderConfigured() {
   if (process.env.HELLO_AGE_PROVIDER && !["aliyun", "tencent"].includes(process.env.HELLO_AGE_PROVIDER)) return false;
   return !!(process.env.HELLO_AGE_SECRET_ID && process.env.HELLO_AGE_SECRET_KEY && process.env.HELLO_AGE_PROVIDER_APPROVED === "true" && process.env.HELLO_AGE_PROVIDER_DISCLOSURE?.trim());
+}
+export function localDemoAgeEnabled() {
+  if (process.env.HELLO_DEPLOYED === "true" || process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test") return false;
+  if (realProviderConfigured()) return false;
+  return process.env.HELLO_AGE_LOCAL_DEMO !== "disabled";
+}
+export function providerConfigured() {
+  return realProviderConfigured() || localDemoAgeEnabled();
 }

@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import type { AgeEvidence, AgeVerifier } from "./provider";
-import { ageProvider, providerConfigured } from "./policy";
+import { ageProvider, realProviderConfigured } from "./policy";
 
 // A birthday is used only after the provider confirms the supplied name/ID pair.
 // This validates syntax/checksum, not identity. It must never grant access alone.
@@ -40,7 +40,7 @@ export function aliyunRequest(input: { name: string; idCard: string }, key: stri
   return { body: `${canonical}&Signature=${encode(signature)}`, headers: { "Content-Type": "application/x-www-form-urlencoded" } };
 }
 export const verifyAliyunAge: AgeVerifier = async (input) => {
-  if (ageProvider() !== "aliyun" || !providerConfigured()) return { state: "unavailable" };
+  if (ageProvider() !== "aliyun" || !realProviderConfigured()) return { state: "unavailable" };
   const band = idAgeBand(input.idCard);
   if (!band) return { state: "failed" };
   if (band === "under14") return { state: "needs_review" };
