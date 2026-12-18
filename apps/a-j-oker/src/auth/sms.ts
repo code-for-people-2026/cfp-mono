@@ -22,7 +22,7 @@ function percentEncode(value: string) {
     .replace(/\*/g, "%2A");
 }
 
-export async function sendAliyunSms(params: {
+async function sendAliyunSms(params: {
   phone: string;
   code: string;
   accessKeyId: string;
@@ -73,7 +73,7 @@ export async function sendAliyunSms(params: {
   }
 }
 
-export type SmsSender = (phone: string, code: string) => Promise<void>;
+type SmsSender = (phone: string, code: string) => Promise<void>;
 
 const defaultSmsSender: SmsSender = async (phone, code) => {
   await sendAliyunSms({

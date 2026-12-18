@@ -5,7 +5,7 @@ import { COOKIE } from "../server/auth";
 export const QR_NONCE_COOKIE = "aj_qr_nonce";
 export const OA_STATE_COOKIE = "aj_oa_state";
 
-export function isDeployed() {
+function isDeployed() {
   return process.env.HELLO_DEPLOYED === "true";
 }
 

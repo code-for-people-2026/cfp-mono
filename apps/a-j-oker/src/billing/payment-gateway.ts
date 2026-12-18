@@ -1,7 +1,7 @@
 import { AppError } from "../domain/contracts";
 import { paymentProvidersConfiguration } from "./config";
 
-export type PaymentOrderInput = {
+type PaymentOrderInput = {
   orderNo: string;
   amountFen: number;
   credits: number;
@@ -9,7 +9,7 @@ export type PaymentOrderInput = {
   provider: "manual" | "wechat_pay" | "alipay";
 };
 
-export type PaymentInstruction = {
+type PaymentInstruction = {
   paymentUrl?: string | null;
   qrCode?: string | null;
   instructions: string;

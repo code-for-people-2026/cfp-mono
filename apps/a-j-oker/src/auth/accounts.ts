@@ -7,7 +7,7 @@ import { ageNotice } from "../age/policy";
 import { generatedProfile, loginProfileSchema, saveAccountProfile } from "../profile/service";
 import { authHmac } from "./config";
 
-export type IdentityInput = {
+type IdentityInput = {
   provider: AuthProvider;
   subjectKey: string;
   unionIdKey?: string;
@@ -16,11 +16,11 @@ export type IdentityInput = {
   profileInput?: unknown;
 };
 
-export function subjectHash(secret: string, provider: AuthProvider, key: string) {
+function subjectHash(secret: string, provider: AuthProvider, key: string) {
   return authHmac(secret, `auth-identity:${provider}`, key);
 }
 
-export async function findIdentitiesByOwner(
+async function findIdentitiesByOwner(
   payload: Payload,
   owner: string,
   req?: PayloadRequest,
@@ -57,7 +57,7 @@ export async function hasVerifiedAccount(
   return modern.totalDocs > 0 || legacy.totalDocs > 0;
 }
 
-export async function ensureAccountRecord(
+async function ensureAccountRecord(
   payload: Payload,
   owner: string,
   noticeVersion?: string,

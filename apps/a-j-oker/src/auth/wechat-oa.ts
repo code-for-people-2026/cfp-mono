@@ -60,7 +60,7 @@ export function verifyWechatOaSignature(params: {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function getWechatOaAccessToken(payload: Payload): Promise<string> {
+async function getWechatOaAccessToken(payload: Payload): Promise<string> {
   if (!wechatOaConfigured()) {
     throw new AppError(503, "微信公众号服务号尚未配置，请联系运营方");
   }
@@ -246,7 +246,7 @@ export async function getWechatQrStatus(
   return { status: row.status };
 }
 
-export async function confirmWechatQrScan(
+async function confirmWechatQrScan(
   payload: Payload,
   sceneKey: string,
   openid: string,
