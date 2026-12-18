@@ -4,7 +4,7 @@ import { randomNickname } from "./nickname";
 import { useEffect, useRef, useState } from "react";
 import { Button as TaroButton, type ButtonProps, Checkbox, CheckboxGroup, Image, Input, Label, Picker, ScrollView, Text, View } from "@tarojs/components";
 import { ageStateText, type AgeDeclaration, type AgeStatus } from "@cfp/a-j-oker-contracts";
-import { ageGateStep, declarationForBirthday, todayInChina } from "./age-onboarding";
+import { ageGateStep, declarationForBirthday, isValidChineseIdCard, todayInChina } from "./age-onboarding";
 import * as api from "./api";
 import "./age.css";
 
@@ -189,14 +189,20 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
   async function submit() {
     const selected = declaration || status?.declaration || (status?.configuration.provider && !status.configuration.previewOnly ? "adult" : undefined);
     if (!status || (!selected && !correcting && !reviewVerification) || !consent) return;
+    const normalizedId = idCard.trim().toUpperCase();
     try {
       const result = reviewVerification
         ? await api.beginAgeReview({ noticeVersion: status.notice.version, consent: true })
         : await api.beginAge({ declaration: correcting ? "unknown" : selected!, noticeVersion: status.notice.version, consent: true, ...(correcting ? { correction: true } : {}) });
       onChange(result.status);
       if (result.challenge) {
-        const verified = await api.submitAge({ challenge: result.challenge, name, idCard });
+        const verified = await api.submitAge({ challenge: result.challenge, name: name.trim(), idCard: normalizedId });
         onChange(verified);
+        if (verified.state === "failed") {
+          setMessage(isValidChineseIdCard(normalizedId) ? "姓名与身份证核验未通过，请核对后重试。" : "身份证号码格式、出生日期或校验位不正确，请核对后重试。");
+        } else if (["unknown", "unavailable"].includes(verified.state)) {
+          setMessage(ageStateText[verified.state] || "身份信息核验未通过，请稍后重试。");
+        }
         if (["adult", "minor", "needs_review"].includes(verified.state)) { setCorrecting(false); setReviewVerification(false); setDeclaration(undefined); }
       }
     } finally { setName(""); setIdCard(""); setConsent(false); }
@@ -336,6 +342,7 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
             <Text className="age-copy">{reviewVerification ? `复核已允许重新核验，但尚未恢复使用。请用本人姓名和身份证，由${providerName}完成新的年龄核验。` : correcting ? `生日填错了？用本人姓名和身份证，经${providerName}核验后更正。` : `本服务仅面向成年人，请填写本人姓名和身份证，由${providerName}核验年龄。`}</Text>
             <Input className="age-input" value={name} maxlength={50} placeholder="本人姓名" disabled={busy} onInput={(event) => setName(event.detail.value)} />
             <Input className="age-input" type="text" value={idCard} maxlength={18} placeholder="本人18位大陆居民身份证号码" disabled={busy} onInput={(event) => setIdCard(event.detail.value)} />
+            {idCard.trim().length === 18 && !isValidChineseIdCard(idCard) && <Text className="age-error">身份证号码格式、出生日期或校验位不正确，请核对。</Text>}
             <CheckboxGroup onChange={(event) => setConsent(event.detail.value.includes("age"))}><Label className="age-choice"><Checkbox value="age" checked={consent} /><Text>{correcting ? "我确认本人已满14周岁，" : "我确认本人已满18周岁，"}已阅读核验说明，单独同意将本人姓名和身份证交由{providerName}核验。</Text></Label></CheckboxGroup>
             <Button className="age-primary" disabled={busy || !consent || name.trim().length < 2 || !/^\d{17}[\dXx]$/.test(idCard)} onClick={() => void act(submit)}>{busy ? "正在核验…" : "同意并核验"}</Button>
             {!correcting && !reviewVerification && <Button className="age-link" disabled={busy} onClick={() => void act(declareMinor)}>我未满 18 周岁</Button>}
