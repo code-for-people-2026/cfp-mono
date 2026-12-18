@@ -1,6 +1,8 @@
 .privacy-policy-link { display: block; margin: -7px 0 15px; }
-.privacy-choice { display: flex !important; align-items: flex-start; gap: 10px; padding: 19px 15px; cursor: pointer; }
-.h5-shell .privacy-choice taro-checkbox-core { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: 3px 0 0; transform: scale(.72); transform-origin: center center; }
+.privacy-choice { display: flex; align-items: flex-start; gap: 10px; padding: 19px 15px; cursor: pointer; }
+.h5-shell .privacy-choice > label { display: flex; align-items: flex-start; gap: 10px; width: 100%; cursor: pointer; }
+.h5-shell .privacy-choice taro-checkbox-core { display: inline-flex; align-items: center; flex-shrink: 0; margin-top: 3px; }
+.h5-shell .privacy-choice .taro-checkbox_checked { width: 16px; height: 16px; font-size: 16px; top: 0; border-radius: 4px; flex-shrink: 0; }
 .privacy-choice + .privacy-choice { border-top: 1px solid #eef1ee; }
 .privacy-upload-intro { margin-bottom: 20px; }
 .privacy-choice-highlight { background: #edf4e9; border: 2px solid #78966b; border-radius: 12px; padding: 17px 13px; }
