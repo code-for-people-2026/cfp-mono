@@ -268,7 +268,7 @@ export class PrivacyService {
       "recharge-orders",
     ] as const) {
       if (this.repo.payload.collections && !(collection in this.repo.payload.collections)) continue;
-      let result: { docs: unknown[] };
+      let result: { docs: unknown[]; errors: unknown[] };
       try {
         result = await this.repo.payload.delete({ collection, overrideAccess: true, where: { owner: { equals: this.repo.owner.id } } });
       } catch (error) {
