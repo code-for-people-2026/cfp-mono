@@ -1,7 +1,10 @@
+# Slim production-only runtime image for cfp-aj-web (Next.js + Payload).
+# Intentionally excludes devDependencies (vitest, eslint, typescript, tsx);
+# one-off DB seeding and tsx-based workers continue to use Dockerfile.preview.
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS base
 RUN apk add --no-cache font-wqy-zenhei
 
-FROM base AS prod-deps
+FROM base AS manifests
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.2.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -10,17 +13,11 @@ COPY apps/a-j-oker/package.json apps/a-j-oker/package.json
 COPY packages/a-j-oker-contracts/package.json packages/a-j-oker-contracts/package.json
 COPY packages/agent-a2a/package.json packages/agent-a2a/package.json
 COPY packages/base-chat-protocol/package.json packages/base-chat-protocol/package.json
+
+FROM manifests AS prod-deps
 RUN pnpm install --frozen-lockfile --prod --filter @cfp/a-j-oker... --ignore-scripts
 
-FROM base AS build
-WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@10.2.0 --activate
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY patches patches
-COPY apps/a-j-oker/package.json apps/a-j-oker/package.json
-COPY packages/a-j-oker-contracts/package.json packages/a-j-oker-contracts/package.json
-COPY packages/agent-a2a/package.json packages/agent-a2a/package.json
-COPY packages/base-chat-protocol/package.json packages/base-chat-protocol/package.json
+FROM manifests AS build
 COPY packages/eslint-config packages/eslint-config
 COPY packages/typescript-config packages/typescript-config
 RUN pnpm install --frozen-lockfile --filter @cfp/a-j-oker... --ignore-scripts
@@ -39,9 +36,10 @@ COPY --from=prod-deps /app/package.json ./package.json
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/apps/a-j-oker/node_modules ./apps/a-j-oker/node_modules
 COPY --from=prod-deps /app/packages ./packages
-COPY --from=build /app/packages/a-j-oker-contracts ./packages/a-j-oker-contracts
-COPY --from=build /app/packages/agent-a2a ./packages/agent-a2a
-COPY --from=build /app/packages/base-chat-protocol ./packages/base-chat-protocol
+# Copy only workspace package source files from build so prod-deps node_modules symlinks stay intact.
+COPY --from=build /app/packages/a-j-oker-contracts/src ./packages/a-j-oker-contracts/src
+COPY --from=build /app/packages/agent-a2a/src ./packages/agent-a2a/src
+COPY --from=build /app/packages/base-chat-protocol/src ./packages/base-chat-protocol/src
 COPY --from=build --chown=node:node /app/apps/a-j-oker/package.json ./apps/a-j-oker/package.json
 COPY --from=build --chown=node:node /app/apps/a-j-oker/next.config.ts ./apps/a-j-oker/next.config.ts
 COPY --from=build --chown=node:node /app/apps/a-j-oker/.next ./apps/a-j-oker/.next
