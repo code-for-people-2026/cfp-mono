@@ -29,7 +29,8 @@ export function realProviderConfigured() {
 export function localDemoAgeEnabled() {
   if (process.env.HELLO_DEPLOYED === "true" || process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test") return false;
   if (realProviderConfigured()) return false;
-  return process.env.HELLO_AGE_LOCAL_DEMO !== "disabled";
+  if (process.env.HELLO_AGE_LOCAL_DEMO === "disabled") return false;
+  return process.env.NODE_ENV === "development" || process.env.HELLO_AGE_LOCAL_DEMO === "true";
 }
 export function providerConfigured() {
   return realProviderConfigured() || localDemoAgeEnabled();

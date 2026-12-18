@@ -38,10 +38,18 @@ function stored(row: Pick<WechatIdentity, "owner" | "profile"> | Pick<Account, "
   if (!result.success || result.data.avatar.image !== !!result.data.image) throw new AppError(503, "个人资料暂时无法读取，请稍后重试");
   return result.data;
 }
+function isMissingTableError(error: unknown) {
+  const text = `${error instanceof Error ? error.message : String(error)} ${error && typeof error === "object" && "cause" in error ? String((error as { cause?: unknown }).cause) : ""}`;
+  return text.includes("no such table");
+}
 export async function profileBinding(payload: Payload, owner: string) {
   if (payload.collections?.accounts) {
-    const account = (await payload.find({ collection: "accounts", overrideAccess: true, limit: 1, where: { owner: { equals: owner } } })).docs[0];
-    if (account) return account;
+    try {
+      const account = (await payload.find({ collection: "accounts", overrideAccess: true, limit: 1, where: { owner: { equals: owner } } })).docs[0];
+      if (account) return account;
+    } catch (error) {
+      if (!isMissingTableError(error)) throw error;
+    }
   }
   return (await payload.find({ collection: "wechat-identities", overrideAccess: true, limit: 1, where: { owner: { equals: owner } } })).docs[0];
 }
