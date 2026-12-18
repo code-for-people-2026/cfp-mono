@@ -92,7 +92,7 @@ export function PrivacyAuthorization() {
       await api.establishIdentity();
       const next = await api.updateConsent({ version: policy.version, core: true, model: true, sensitive: checked.includes("sensitive"), external: false });
       setStatus(next); notifyPrivacyChange({ status: next }); setMessage("授权已保存。");
-      if (forImageUpload && consentCurrent(next) && next.consent?.sensitive) leavePage();
+      if (consentCurrent(next) && (!forImageUpload || next.consent?.sensitive)) leavePage();
     } catch (value) { setMessage(value instanceof Error ? value.message : "保存未完成，请重试"); }
     finally { inFlight.current = false; setBusy(false); }
   }

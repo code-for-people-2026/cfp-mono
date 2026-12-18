@@ -104,8 +104,8 @@ function Button(props: ButtonProps) {
   );
 }
 const suggestions = [
-  "窗台上的小番茄红了",
-  "明天要开始一份新工作",
+  "窗台上的小番茄红了，想和你分享这份小开心",
+  "明天要开始一份新工作，有点紧张",
   "最近有些累，想慢一点",
 ];
 
@@ -609,7 +609,15 @@ export default function Chat() {
   useEffect(() => {
     const changed = (change: PrivacyChange) => {
       privacyDirty.current = true;
-      if (change.status) setPrivacy(change.status);
+      if (change.status) {
+        setPrivacy(change.status);
+        if (consentCurrent(change.status)) {
+          setAge((currentAge) => {
+            if (currentAge?.allowed) setAgeOpen(false);
+            return currentAge;
+          });
+        }
+      }
       if (change.clearIdentity) clearIdentityView();
     };
     Taro.eventCenter.on(privacyChangedEvent, changed);

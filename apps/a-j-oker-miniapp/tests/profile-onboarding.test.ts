@@ -51,7 +51,7 @@ it("平台拒绝的昵称被清空，不提交该昵称；登录后生日窗口�
   expect(renderer.root.findByType("input").props.value).toBe("");
   act(() => { renderer.update(createElement(AgeGate, { ...props, status: { ...status, loggedIn: true }, profile: { nickname: "会留白的水獭", avatar: { emoji: "🦦", color: "#e4eee5", image: false } } })); });
   expect(JSON.stringify(renderer.toJSON())).toContain("会留白的水獭");
-  expect(JSON.stringify(renderer.toJSON())).toContain("你的生日是？");
+  expect(JSON.stringify(renderer.toJSON())).toContain("确认一下年龄");
   expect(button("age-close")).toBeDefined();
 });
 

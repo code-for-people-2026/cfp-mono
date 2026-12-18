@@ -179,8 +179,15 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
     }
     setDeclaration(birthdayDeclaration); setBirthday("");
   }
+  async function declareMinor() {
+    if (!status) return;
+    const result = await api.beginAge({ declaration: "under14", noticeVersion: status.notice.version, consent: true });
+    onChange(result.status);
+    setDeclaration("under14");
+    setName(""); setIdCard(""); setConsent(false);
+  }
   async function submit() {
-    const selected = declaration || status?.declaration;
+    const selected = declaration || status?.declaration || (status?.configuration.provider && !status.configuration.previewOnly ? "adult" : undefined);
     if (!status || (!selected && !correcting && !reviewVerification) || !consent) return;
     try {
       const result = reviewVerification
@@ -320,16 +327,18 @@ export function AgeGate({ profile, avatarSource, status, loadingError, privacyRe
           {explanation("birthday", "为什么需要生日？")}
         </>}
         {step === "verify" && <>
+          {profile && <AccountProfile profile={profile} source={avatarSource} />}
           <Text className="age-title">{reviewVerification ? "重新核验年龄" : correcting ? "重新核验年龄" : status?.configuration.provider ? "确认一下年龄" : status?.configuration.previewOnly ? "已完成体验" : "暂时无法核验年龄"}</Text>
           {!status?.configuration.provider ? <>
             <Text className="age-copy">{reviewVerification ? "年龄核验服务暂不可用，尚未提交姓名或身份证。请重新查询服务状态，恢复后再核验。" : correcting ? "身份核验服务暂不可用，请稍后再试。更正需通过本人身份证核验。" : status?.configuration.previewOnly ? "已完成本次登录和生日体验，年龄核验与聊天稍后开放。" : "年龄核验服务暂不可用，请稍后再试。"}</Text>
             {reviewVerification ? <Button className="age-primary" onClick={() => void act(onRefresh)} disabled={busy}>{busy ? "正在查询…" : "重新查询服务状态"}</Button> : <Button className="age-primary" onClick={() => void act(cancel)} disabled={busy}>知道了</Button>}
           </> : <>
-            <Text className="age-copy">{reviewVerification ? `复核已允许重新核验，但尚未恢复使用。请用本人姓名和身份证，由${providerName}完成新的年龄核验。` : correcting ? `生日填错了？用本人姓名和身份证，经${providerName}核验后更正。` : `需要本人姓名和身份证，由${providerName}核验。`}</Text>
+            <Text className="age-copy">{reviewVerification ? `复核已允许重新核验，但尚未恢复使用。请用本人姓名和身份证，由${providerName}完成新的年龄核验。` : correcting ? `生日填错了？用本人姓名和身份证，经${providerName}核验后更正。` : `本服务仅面向成年人，请填写本人姓名和身份证，由${providerName}核验年龄。`}</Text>
             <Input className="age-input" value={name} maxlength={50} placeholder="本人姓名" disabled={busy} onInput={(event) => setName(event.detail.value)} />
             <Input className="age-input" type="text" value={idCard} maxlength={18} placeholder="本人18位大陆居民身份证号码" disabled={busy} onInput={(event) => setIdCard(event.detail.value)} />
-            <CheckboxGroup onChange={(event) => setConsent(event.detail.value.includes("age"))}><Label className="age-choice"><Checkbox value="age" checked={consent} /><Text>{correcting ? "我确认本人已满14周岁，" : ""}已阅读核验说明，单独同意将本人姓名和身份证交由{providerName}核验。</Text></Label></CheckboxGroup>
+            <CheckboxGroup onChange={(event) => setConsent(event.detail.value.includes("age"))}><Label className="age-choice"><Checkbox value="age" checked={consent} /><Text>{correcting ? "我确认本人已满14周岁，" : "我确认本人已满18周岁，"}已阅读核验说明，单独同意将本人姓名和身份证交由{providerName}核验。</Text></Label></CheckboxGroup>
             <Button className="age-primary" disabled={busy || !consent || name.trim().length < 2 || !/^\d{17}[\dXx]$/.test(idCard)} onClick={() => void act(submit)}>{busy ? "正在核验…" : "同意并核验"}</Button>
+            {!correcting && !reviewVerification && <Button className="age-link" disabled={busy} onClick={() => void act(declareMinor)}>我未满 18 周岁</Button>}
             {status && ["failed", "unknown", "expired", "unavailable"].includes(status.state) && <Text className="age-hint">{ageStateText[status.state]}</Text>}
           </>}
           {explanation("verification", "年龄核验说明")}
